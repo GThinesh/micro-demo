@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds the catalog, search and members service jars and the frontend bundle on the host.
+# Builds the catalog, search, members, circulation, fines and notifications service jars and the frontend bundle on the host.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -11,8 +11,8 @@ if ! java -version 2>&1 | grep -q 'version "25'; then
   exit 1
 fi
 
-echo "build: packaging catalog, search, members, circulation and fines services"
-mvn -q -B -f services/pom.xml -pl catalog,search,members,circulation,fines -am -DskipTests -Dmaven.test.skip=true package
+echo "build: packaging catalog, search, members, circulation, fines and notifications services"
+mvn -q -B -f services/pom.xml -pl catalog,search,members,circulation,fines,notifications -am -DskipTests -Dmaven.test.skip=true package
 
 echo "build: building frontend"
 pnpm --dir frontend install --frozen-lockfile

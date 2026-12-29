@@ -42,6 +42,12 @@ kubectl -n dev rollout status deployment/circulation --timeout=120s >/dev/null 2
 kubectl -n dev get deployment fines >/dev/null 2>&1 || fail "fines deployment missing"
 kubectl -n dev rollout status deployment/fines --timeout=120s >/dev/null 2>&1 \
   || fail "fines is not ready"
+kubectl -n dev get deployment notifications >/dev/null 2>&1 || fail "notifications deployment missing"
+kubectl -n dev rollout status deployment/notifications --timeout=120s >/dev/null 2>&1 \
+  || fail "notifications is not ready"
+kubectl -n mailpit get deployment mailpit >/dev/null 2>&1 || fail "mailpit deployment missing"
+kubectl -n mailpit rollout status deployment/mailpit --timeout=120s >/dev/null 2>&1 \
+  || fail "mailpit is not ready"
 
 code="$(curl -s -o /dev/null -w '%{http_code}' "http://localhost:${KONG_HOST_PORT}/probe")"
 [ "$code" = "200" ] || fail "probe route through Kong returned HTTP $code (expected 200)"

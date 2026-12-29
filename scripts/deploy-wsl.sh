@@ -32,6 +32,10 @@ if [ ! -f services/fines/target/fines.jar ]; then
   echo "deploy: services/fines/target/fines.jar missing; run make build first" >&2
   exit 1
 fi
+if [ ! -f services/notifications/target/notifications.jar ]; then
+  echo "deploy: services/notifications/target/notifications.jar missing; run make build first" >&2
+  exit 1
+fi
 if [ ! -f frontend/dist/index.html ]; then
   echo "deploy: frontend/dist/index.html missing; run make build first" >&2
   exit 1
@@ -123,6 +127,20 @@ ensure_fines_database() {
   fi
 }
 
+ensure_notifications_database() {
+  local password
+  password="$(kubectl -n dev get secret notifications-db -o jsonpath='{.data.DB_PASSWORD}' | base64 -d)"
+  kubectl -n dev exec statefulset/postgres -- psql -U postgres -v ON_ERROR_STOP=1 \
+    -c "DO \$\$ BEGIN IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'notifications') THEN CREATE ROLE notifications LOGIN; END IF; END \$\$;" >/dev/null
+  kubectl -n dev exec statefulset/postgres -- psql -U postgres -v ON_ERROR_STOP=1 \
+    -c "ALTER ROLE notifications WITH LOGIN PASSWORD '${password}';" >/dev/null
+  if ! kubectl -n dev exec statefulset/postgres -- psql -U postgres -tAc \
+      "SELECT 1 FROM pg_database WHERE datname = 'notifications'" | grep -q 1; then
+    kubectl -n dev exec statefulset/postgres -- psql -U postgres -v ON_ERROR_STOP=1 \
+      -c "CREATE DATABASE notifications OWNER notifications;" >/dev/null
+  fi
+}
+
 ensure_secret postgres-admin --from-literal=POSTGRES_PASSWORD="$(random_password)"
 ensure_secret catalog-db \
   --from-literal=DB_USERNAME=catalog \
@@ -141,6 +159,9 @@ ensure_secret circulation-db \
   --from-literal=DB_PASSWORD="$(random_password)"
 ensure_secret fines-db \
   --from-literal=DB_USERNAME=fines \
+  --from-literal=DB_PASSWORD="$(random_password)"
+ensure_secret notifications-db \
+  --from-literal=DB_USERNAME=notifications \
   --from-literal=DB_PASSWORD="$(random_password)"
 ensure_secret vault-dev-root-token \
   --from-literal=VAULT_DEV_ROOT_TOKEN_ID="$(random_password)"
@@ -163,6 +184,8 @@ podman build -q -t "${IMAGE_BASE}/circulation:${TAG}" -f services/circulation/Do
 podman push -q --tls-verify=false "${IMAGE_BASE}/circulation:${TAG}"
 podman build -q -t "${IMAGE_BASE}/fines:${TAG}" -f services/fines/Dockerfile services/fines
 podman push -q --tls-verify=false "${IMAGE_BASE}/fines:${TAG}"
+podman build -q -t "${IMAGE_BASE}/notifications:${TAG}" -f services/notifications/Dockerfile services/notifications
+podman push -q --tls-verify=false "${IMAGE_BASE}/notifications:${TAG}"
 podman build -q -t "${IMAGE_BASE}/frontend:${TAG}" -f frontend/Dockerfile frontend
 podman push -q --tls-verify=false "${IMAGE_BASE}/frontend:${TAG}"
 
@@ -173,6 +196,7 @@ ensure_search_database
 ensure_members_database
 ensure_circulation_database
 ensure_fines_database
+ensure_notifications_database
 
 echo "deploy: applying Keycloak realm and deployment"
 kubectl -n dev create configmap keycloak-realm \
@@ -224,6 +248,10 @@ kubectl apply -f platform/vault.yaml
 kubectl -n dev rollout status deployment/vault --timeout=180s
 bash scripts/seed-vault.sh
 
+echo "deploy: applying Mailpit SMTP sink"
+kubectl apply -f platform/mailpit.yaml
+kubectl -n mailpit rollout status deployment/mailpit --timeout=180s
+
 kubectl apply -f services/catalog/k8s/catalog.yaml
 kubectl -n dev set image deployment/catalog catalog="${IMAGE_BASE}/catalog:${TAG}" >/dev/null
 kubectl apply -f services/search/k8s/search.yaml
@@ -234,6 +262,8 @@ kubectl apply -f services/fines/k8s/fines.yaml
 kubectl -n dev set image deployment/fines fines="${IMAGE_BASE}/fines:${TAG}" >/dev/null
 kubectl apply -f services/circulation/k8s/circulation.yaml
 kubectl -n dev set image deployment/circulation circulation="${IMAGE_BASE}/circulation:${TAG}" >/dev/null
+kubectl apply -f services/notifications/k8s/notifications.yaml
+kubectl -n dev set image deployment/notifications notifications="${IMAGE_BASE}/notifications:${TAG}" >/dev/null
 kubectl apply -f frontend/k8s/frontend.yaml
 kubectl -n dev set image deployment/frontend frontend="${IMAGE_BASE}/frontend:${TAG}" >/dev/null
 
@@ -245,6 +275,7 @@ kubectl -n dev rollout status deployment/search --timeout=240s
 kubectl -n dev rollout status deployment/members --timeout=240s
 kubectl -n dev rollout status deployment/fines --timeout=240s
 kubectl -n dev rollout status deployment/circulation --timeout=240s
+kubectl -n dev rollout status deployment/notifications --timeout=240s
 kubectl -n dev rollout status deployment/frontend --timeout=120s
 kubectl -n kong rollout status deployment/kong --timeout=120s
-echo "deploy: catalog + search + members + fines + circulation slice is live behind Kong on http://localhost:${KONG_HOST_PORT}"
+echo "deploy: catalog + search + members + fines + circulation + notifications slice is live behind Kong on http://localhost:${KONG_HOST_PORT}"

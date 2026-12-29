@@ -7,6 +7,7 @@ import { CatalogPage } from './pages/CatalogPage';
 import { FinesPage } from './pages/FinesPage';
 import { LoansPage } from './pages/LoansPage';
 import { MembersPage } from './pages/MembersPage';
+import { NotificationsPage } from './pages/NotificationsPage';
 import { ProfilePage } from './pages/ProfilePage';
 
 function safeDecode(value: string): string {
@@ -123,6 +124,17 @@ function NavLinks() {
       )}
       {user && (
         <a
+          href="/notifications"
+          onClick={(event) => {
+            event.preventDefault();
+            navigate('/notifications');
+          }}
+        >
+          Notifications
+        </a>
+      )}
+      {user && (
+        <a
           href="/profile"
           onClick={(event) => {
             event.preventDefault();
@@ -160,6 +172,9 @@ function AppRoutes() {
   }
   if (pathname === '/fines') {
     return <FinesPage />;
+  }
+  if (pathname === '/notifications') {
+    return <NotificationsPage />;
   }
   if (pathname === '/members') {
     return <MembersPage />;

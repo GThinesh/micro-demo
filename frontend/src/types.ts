@@ -100,3 +100,26 @@ export interface MemberFinesResponse {
   delinquencyThreshold: number;
   delinquent: boolean;
 }
+
+export type EmailStatus = 'PENDING' | 'SENT' | 'FAILED';
+
+export interface Notification {
+  id: string;
+  memberId: string;
+  eventType: string;
+  title: string;
+  body: string;
+  sourceEventId: string;
+  emailStatus: EmailStatus;
+  emailAttempts: number;
+  createdAt: string;
+  readAt: string | null;
+  unread: boolean;
+}
+
+export interface MemberNotificationsResponse {
+  memberId: string;
+  username: string;
+  notifications: Notification[];
+  unreadCount: number;
+}

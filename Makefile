@@ -3,7 +3,7 @@ SHELL := bash
 WSL_DISTRO ?= Ubuntu
 WSL = MSYS_NO_PATHCONV=1 wsl.exe -d "$(WSL_DISTRO)" --cd "$(CURDIR)" --
 
-.PHONY: help doctor test-doctor test-platform check-distro up down smoke build deploy test-catalog test-search test-members test-circulation test-fines test-services test-e2e test-mesh verify-events verify-member-events verify-circulation-events verify-fines-events check-event-schema seed-vault test-vault-pii
+.PHONY: help doctor test-doctor test-platform check-distro up down smoke build deploy test-catalog test-search test-members test-circulation test-fines test-notifications test-services test-e2e test-mesh verify-events verify-member-events verify-circulation-events verify-fines-events check-event-schema seed-vault test-vault-pii
 
 help:
 	@echo "Targets:"
@@ -20,7 +20,8 @@ help:
 	@echo "  test-members   Run members unit + Testcontainers integration tests in WSL (Postgres, Redpanda, Vault)"
 	@echo "  test-circulation  Run circulation unit + Testcontainers integration tests in WSL (Postgres, Redpanda, fake gRPC/HTTP stubs)"
 	@echo "  test-fines     Run fines unit + Testcontainers integration tests in WSL (Postgres, Redpanda, Members HTTP stub)"
-	@echo "  test-services  Run catalog, search, members, circulation and fines service test suites in WSL"
+	@echo "  test-notifications  Run notifications unit + Testcontainers integration tests in WSL (Postgres, Redpanda, Mailpit, Members HTTP stub)"
+	@echo "  test-services  Run catalog, search, members, circulation, fines and notifications service test suites in WSL"
 	@echo "  test-e2e       Run Playwright journeys against the deployed platform"
 	@echo "  test-mesh      Prove ambient STRICT mTLS: non-mesh denied, mesh allowed, identity/metrics"
 	@echo "  verify-events  Consume and decode published catalog.events records from Redpanda"
@@ -72,7 +73,10 @@ test-circulation: check-distro
 test-fines: check-distro
 	@$(WSL) bash scripts/test-fines.sh
 
-test-services: test-catalog test-search test-members test-circulation test-fines
+test-notifications: check-distro
+	@$(WSL) bash scripts/test-notifications.sh
+
+test-services: test-catalog test-search test-members test-circulation test-fines test-notifications
 
 test-e2e:
 	@bash scripts/e2e.sh

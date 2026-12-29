@@ -1,0 +1,86 @@
+# Single-node Mailpit SMTP sink for the demo in its own non-mesh namespace
+# (SMTP is server-first, and the ambient waypoint would defer the greeting
+# until client data arrives, so the SMTP sink stays outside the mesh). Kong
+# exposes the web UI/API at /mailpit and Notifications reaches SMTP directly.
+# Messages are in-memory only.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: mailpit
+  labels:
+    app.kubernetes.io/part-of: micro-demo
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: mailpit
+  namespace: mailpit
+  labels:
+    app: mailpit
+spec:
+  selector:
+    app: mailpit
+  ports:
+    - name: smtp
+      port: 1025
+      targetPort: smtp
+    - name: http
+      port: 8025
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mailpit
+  namespace: mailpit
+  labels:
+    app: mailpit
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: mailpit
+  template:
+    metadata:
+      labels:
+        app: mailpit
+    spec:
+      containers:
+        - name: mailpit
+          image: docker.io/axllent/mailpit:v1.35.1
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: smtp
+              containerPort: 1025
+            - name: http
+              containerPort: 8025
+          env:
+            - name: MP_WEBROOT
+              value: /mailpit
+            - name: MP_DISABLE_VERSION_CHECK
+              value: "true"
+            - name: MP_MAX_MESSAGES
+              value: "500"
+          readinessProbe:
+            httpGet:
+              path: /mailpit/readyz
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 5
+            failureThreshold: 24
+          livenessProbe:
+            httpGet:
+              path: /mailpit/livez
+              port: http
+            initialDelaySeconds: 15
+            periodSeconds: 10
+            failureThreshold: 6
+          resources:
+            requests:
+              cpu: 25m
+              memory: 32Mi
+            limits:
+              cpu: 250m
+              memory: 128Mi

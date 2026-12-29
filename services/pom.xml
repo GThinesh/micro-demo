@@ -22,6 +22,7 @@
     <module>members</module>
     <module>circulation</module>
     <module>fines</module>
+    <module>notifications</module>
   </modules>
 
   <properties>

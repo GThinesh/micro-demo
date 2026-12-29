@@ -1,0 +1,65 @@
+server:
+  port: 8080
+  servlet:
+    context-path: /api/notifications
+    tomcat:
+      # Keep /api/notifications itself as the notifications collection endpoint
+      # instead of Tomcat's context-root 302 redirect to /api/notifications/.
+      redirect-context-root: false
+
+spring:
+  application:
+    name: notifications
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/notifications}
+    username: ${DB_USERNAME:notifications}
+    password: ${DB_PASSWORD}
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
+  mail:
+    host: ${MAIL_HOST:localhost}
+    port: ${MAIL_PORT:1025}
+    properties:
+      mail.smtp.connectiontimeout: 3000
+      mail.smtp.timeout: 3000
+      mail.smtp.writetimeout: 3000
+  security:
+    oauth2:
+      resourceserver:
+        jwt:
+          jwk-set-uri: ${NOTIFICATIONS_JWK_SET_URI:http://keycloak.dev.svc.cluster.local:8080/auth/realms/library/protocol/openid-connect/certs}
+
+notifications:
+  issuer: ${NOTIFICATIONS_ISSUER:http://localhost:8000/auth/realms/library}
+  mail:
+    from: ${NOTIFICATIONS_MAIL_FROM:library@micro-demo.local}
+  members:
+    base-url: ${MEMBERS_BASE_URL:http://members.dev.svc.cluster.local:8080/api/members}
+    timeout-ms: ${MEMBERS_TIMEOUT_MS:3000}
+  events:
+    kafka-bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:redpanda.redpanda.svc.cluster.local:9092}
+    schema-registry-url: ${SCHEMA_REGISTRY_URL:http://redpanda.redpanda.svc.cluster.local:8081}
+    fines-topic: ${NOTIFICATIONS_FINES_TOPIC:fines.events}
+    circulation-topic: ${NOTIFICATIONS_CIRCULATION_TOPIC:circulation.events}
+    fines-group-id: ${NOTIFICATIONS_FINES_GROUP_ID:notifications-fines}
+    circulation-group-id: ${NOTIFICATIONS_CIRCULATION_GROUP_ID:notifications-circulation}
+    consumer-enabled: ${NOTIFICATIONS_CONSUMER_ENABLED:true}
+    poll-interval-ms: ${NOTIFICATIONS_CONSUMER_POLL_INTERVAL_MS:500}
+
+springdoc:
+  api-docs:
+    path: /v3/api-docs
+    version: OPENAPI_3_1
+  swagger-ui:
+    path: /swagger-ui.html
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics
+  endpoint:
+    health:
+      probes:
+        enabled: true

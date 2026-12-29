@@ -136,6 +136,33 @@ data:
               - PATCH
               - DELETE
             strip_path: false
+      - name: notifications
+        url: http://notifications.dev.svc.cluster.local:8080
+        routes:
+          - name: notifications-api-read
+            paths:
+              - /api/notifications
+            methods:
+              - GET
+              - HEAD
+              - OPTIONS
+            strip_path: false
+          - name: notifications-api-write
+            paths:
+              - /api/notifications
+            methods:
+              - POST
+              - PUT
+              - PATCH
+              - DELETE
+            strip_path: false
+      - name: mailpit
+        url: http://mailpit.mailpit.svc.cluster.local:8025
+        routes:
+          - name: mailpit-ui
+            paths:
+              - /mailpit
+            strip_path: false
       - name: members-internal-deny
         url: http://members.dev.svc.cluster.local:8080
         routes:
@@ -314,6 +341,43 @@ data:
           limit_by: ip
           second: 10
           minute: 600
+      - name: jwt
+        route: notifications-api-read
+        config:
+          key_claim_name: iss
+          claims_to_verify:
+            - exp
+          header_names:
+            - authorization
+      - name: rate-limiting
+        route: notifications-api-read
+        config:
+          policy: local
+          limit_by: ip
+          second: 10
+          minute: 600
+      - name: jwt
+        route: notifications-api-write
+        config:
+          key_claim_name: iss
+          claims_to_verify:
+            - exp
+          header_names:
+            - authorization
+      - name: rate-limiting
+        route: notifications-api-write
+        config:
+          policy: local
+          limit_by: ip
+          second: 10
+          minute: 600
+      - name: rate-limiting
+        route: mailpit-ui
+        config:
+          policy: local
+          limit_by: ip
+          second: 20
+          minute: 1200
       - name: request-termination
         route: members-internal-deny
         config:

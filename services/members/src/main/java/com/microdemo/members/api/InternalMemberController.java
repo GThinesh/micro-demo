@@ -33,6 +33,15 @@ public class InternalMemberController {
         return memberService.getIdentityByUsername(username);
     }
 
+    @GetMapping("/internal/{id}/contact")
+    @Operation(summary = "Look up a member's decrypted contact email by id (internal mesh-only)",
+            description = "No user JWT: callers must be mesh-enrolled workloads in dev over STRICT mTLS. "
+                    + "Decrypts the member's PII through Vault Transit and returns only the email needed to "
+                    + "deliver notifications; never exposed through Kong.")
+    public InternalMemberContact contactById(@PathVariable UUID id) {
+        return memberService.getContactInternal(id);
+    }
+
     @PostMapping("/internal/{id}/delinquent")
     @Operation(summary = "Mark a member delinquent (internal mesh-only, idempotent)",
             description = "No user JWT: callers must be mesh-enrolled workloads in dev over STRICT mTLS. "

@@ -1,11 +1,23 @@
 import { accessToken } from './auth';
-import type { BookDetail, BookSummary, Copy, Fine, Loan, Member, MemberFinesResponse, SearchResponse } from './types';
+import type {
+  BookDetail,
+  BookSummary,
+  Copy,
+  Fine,
+  Loan,
+  Member,
+  MemberFinesResponse,
+  MemberNotificationsResponse,
+  Notification,
+  SearchResponse,
+} from './types';
 
 const BASE = '/api/catalog';
 const SEARCH_BASE = '/api/search';
 const MEMBERS_BASE = '/api/members';
 const CIRCULATION_BASE = '/api/circulation';
 const FINES_BASE = '/api/fines';
+const NOTIFICATIONS_BASE = '/api/notifications';
 
 async function getJson<T>(url: string): Promise<T> {
   const response = await fetch(url);
@@ -195,4 +207,25 @@ export async function payFine(id: string): Promise<Fine> {
     throw new Error(await errorMessage(response));
   }
   return response.json() as Promise<Fine>;
+}
+
+async function authPostJson<T>(url: string): Promise<T> {
+  const authHeaders = await authorizationHeader();
+  const response = await fetch(url, { method: 'POST', headers: authHeaders });
+  if (!response.ok) {
+    throw new Error(await errorMessage(response));
+  }
+  return response.json() as Promise<T>;
+}
+
+export function fetchMyNotifications(): Promise<MemberNotificationsResponse> {
+  return authGetJson<MemberNotificationsResponse>(`${NOTIFICATIONS_BASE}/me`);
+}
+
+export function markNotificationRead(id: string): Promise<Notification> {
+  return authPostJson<Notification>(`${NOTIFICATIONS_BASE}/${encodeURIComponent(id)}/read`);
+}
+
+export function markAllNotificationsRead(): Promise<{ updated: number }> {
+  return authPostJson<{ updated: number }>(`${NOTIFICATIONS_BASE}/me/read-all`);
 }

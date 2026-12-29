@@ -1,0 +1,90 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: notifications
+  namespace: dev
+  labels:
+    app: notifications
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: notifications
+  template:
+    metadata:
+      labels:
+        app: notifications
+    spec:
+      containers:
+        - name: notifications
+          image: localhost:5001/micro-demo/notifications:dev
+          imagePullPolicy: Always
+          ports:
+            - name: http
+              containerPort: 8080
+          env:
+            - name: DB_URL
+              value: jdbc:postgresql://postgres:5432/notifications
+            - name: DB_USERNAME
+              valueFrom:
+                secretKeyRef:
+                  name: notifications-db
+                  key: DB_USERNAME
+            - name: DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: notifications-db
+                  key: DB_PASSWORD
+            - name: NOTIFICATIONS_JWK_SET_URI
+              value: http://keycloak.dev.svc.cluster.local:8080/auth/realms/library/protocol/openid-connect/certs
+            - name: NOTIFICATIONS_ISSUER
+              value: http://localhost:8000/auth/realms/library
+            - name: MEMBERS_BASE_URL
+              value: http://members.dev.svc.cluster.local:8080/api/members
+            - name: KAFKA_BOOTSTRAP_SERVERS
+              value: redpanda.redpanda.svc.cluster.local:9092
+            - name: SCHEMA_REGISTRY_URL
+              value: http://redpanda.redpanda.svc.cluster.local:8081
+            - name: MAIL_HOST
+              value: mailpit.mailpit.svc.cluster.local
+            - name: MAIL_PORT
+              value: "1025"
+            - name: NOTIFICATIONS_MAIL_FROM
+              value: library@micro-demo.local
+          readinessProbe:
+            httpGet:
+              path: /api/notifications/actuator/health/readiness
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 5
+            failureThreshold: 24
+          livenessProbe:
+            httpGet:
+              path: /api/notifications/actuator/health/liveness
+              port: http
+            initialDelaySeconds: 60
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 12
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              cpu: 1000m
+              memory: 640Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: notifications
+  namespace: dev
+  labels:
+    app: notifications
+spec:
+  selector:
+    app: notifications
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http

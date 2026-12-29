@@ -2,6 +2,7 @@ package com.microdemo.members.service;
 
 import com.microdemo.members.api.ApiException;
 import com.microdemo.members.api.InternalDelinquencyResponse;
+import com.microdemo.members.api.InternalMemberContact;
 import com.microdemo.members.api.InternalMemberIdentity;
 import com.microdemo.members.api.MemberRegistrationRequest;
 import com.microdemo.members.api.MemberResponse;
@@ -106,6 +107,17 @@ public class MemberService {
                 .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND,
                         "No member profile is linked to username " + username));
         return new InternalMemberIdentity(member.getId(), member.getUsername(), member.getStatus());
+    }
+
+    /**
+     * Mesh-only decrypted contact lookup used by Notifications to deliver
+     * email. Returns only the email address alongside the member identity.
+     */
+    @Transactional(readOnly = true)
+    public InternalMemberContact getContactInternal(UUID id) {
+        Member member = findMember(id);
+        PiiData pii = crypto.decrypt(member.encryptedPii());
+        return new InternalMemberContact(member.getId(), member.getUsername(), pii.email());
     }
 
     /**

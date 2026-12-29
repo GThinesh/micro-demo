@@ -431,6 +431,18 @@ class MembersApiIntegrationTest {
         assertThat(send("GET", "/internal/by-username/ghost-user", null, null).statusCode())
                 .isEqualTo(404);
 
+        // Mesh-only decrypted contact lookup for Notifications email delivery (no user JWT).
+        HttpResponse<String> contact = send("GET", "/internal/" + memberId + "/contact", null, null);
+        assertThat(contact.statusCode()).as("body=%s", contact.body()).isEqualTo(200);
+        JsonNode contactBody = parse(contact);
+        assertThat(contactBody.path("id").asText()).isEqualTo(memberId);
+        assertThat(contactBody.path("username").asText()).isEqualTo(username);
+        assertThat(contactBody.path("email").asText()).isEqualTo(username + "@example.test");
+        assertThat(contactBody.has("phone")).isFalse();
+        assertThat(contactBody.has("address")).isFalse();
+        assertThat(send("GET", "/internal/" + UUID.randomUUID() + "/contact", null, null).statusCode())
+                .isEqualTo(404);
+
         // No user JWT: the internal mesh-only path is permitted for service-to-service calls.
         HttpResponse<String> first = send("POST", "/internal/" + memberId + "/delinquent", null, null);
         assertThat(first.statusCode()).as("body=%s", first.body()).isEqualTo(200);

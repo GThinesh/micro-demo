@@ -411,6 +411,84 @@ class MembersApiIntegrationTest {
     }
 
     @Test
+    void internalDelinquentEndpointIsIdempotentMeshOnlyAndEmitsMemberDelinquent() throws Exception {
+        String username = uniqueUsername();
+        HttpResponse<String> created = send("POST", "", registrationBody(username,
+                username + "@example.test", "+1-555-0333", "3 Internal Way"), LIBRARIAN_TOKEN);
+        assertThat(created.statusCode()).isEqualTo(201);
+        String memberId = parse(created).path("id").asText();
+
+        // PII-free internal identity lookup for service-to-service callers (no JWT, no Vault decrypt).
+        HttpResponse<String> identity = send("GET", "/internal/by-username/" + username, null, null);
+        assertThat(identity.statusCode()).as("body=%s", identity.body()).isEqualTo(200);
+        JsonNode identityBody = parse(identity);
+        assertThat(identityBody.path("id").asText()).isEqualTo(memberId);
+        assertThat(identityBody.path("username").asText()).isEqualTo(username);
+        assertThat(identityBody.path("status").asText()).isEqualTo("ACTIVE");
+        assertThat(identityBody.has("email")).isFalse();
+        assertThat(identityBody.has("phone")).isFalse();
+        assertThat(identityBody.has("address")).isFalse();
+        assertThat(send("GET", "/internal/by-username/ghost-user", null, null).statusCode())
+                .isEqualTo(404);
+
+        // No user JWT: the internal mesh-only path is permitted for service-to-service calls.
+        HttpResponse<String> first = send("POST", "/internal/" + memberId + "/delinquent", null, null);
+        assertThat(first.statusCode()).as("body=%s", first.body()).isEqualTo(200);
+        JsonNode firstBody = parse(first);
+        assertThat(firstBody.path("id").asText()).isEqualTo(memberId);
+        assertThat(firstBody.path("username").asText()).isEqualTo(username);
+        assertThat(firstBody.path("status").asText()).isEqualTo("DELINQUENT");
+        assertThat(firstBody.path("changed").asBoolean()).isTrue();
+        assertThat(firstBody.has("email")).isFalse();
+        assertThat(firstBody.has("phone")).isFalse();
+        assertThat(firstBody.has("address")).isFalse();
+
+        GenericRecord event = awaitEvent(memberId, "member.delinquent", Duration.ofSeconds(10));
+        GenericRecord payload = payload(event);
+        assertThat(text(payload, "memberId")).isEqualTo(memberId);
+        assertThat(text(payload, "status")).isEqualTo("DELINQUENT");
+        assertThat(text(payload, "previousStatus")).isEqualTo("ACTIVE");
+        assertThat(text(event, "actor")).isEqualTo("system");
+
+        // Idempotent repeat: 200 with changed=false and no second event.
+        HttpResponse<String> second = send("POST", "/internal/" + memberId + "/delinquent", null, null);
+        assertThat(second.statusCode()).isEqualTo(200);
+        assertThat(parse(second).path("status").asText()).isEqualTo("DELINQUENT");
+        assertThat(parse(second).path("changed").asBoolean()).isFalse();
+        List<GenericRecord> delinquentEvents = collectEvents(record -> {
+            GenericRecord p = payload(record);
+            return memberId.equals(text(p, "memberId")) && "member.delinquent".equals(text(p, "eventType"));
+        }, 2, Duration.ofSeconds(2));
+        assertThat(delinquentEvents).hasSize(1);
+
+        // Suspended members stay SUSPENDED and are not marked delinquent.
+        String suspendedUsername = uniqueUsername();
+        HttpResponse<String> suspendedCreated = send("POST", "", registrationBody(suspendedUsername,
+                suspendedUsername + "@example.test", "+1-555-0334", "4 Internal Way"), LIBRARIAN_TOKEN);
+        String suspendedId = parse(suspendedCreated).path("id").asText();
+        assertThat(send("POST", "/" + suspendedId + "/suspend", null, LIBRARIAN_TOKEN).statusCode())
+                .isEqualTo(200);
+        HttpResponse<String> suspendedInternal = send("POST", "/internal/" + suspendedId + "/delinquent",
+                null, null);
+        assertThat(suspendedInternal.statusCode()).isEqualTo(200);
+        assertThat(parse(suspendedInternal).path("status").asText()).isEqualTo("SUSPENDED");
+        assertThat(parse(suspendedInternal).path("changed").asBoolean()).isFalse();
+
+        // Unknown member -> 404.
+        assertThat(send("POST", "/internal/" + UUID.randomUUID() + "/delinquent", null, null).statusCode())
+                .isEqualTo(404);
+
+        // The user-facing delinquent endpoint still requires librarian/admin and emits only on transition.
+        String regularUsername = uniqueUsername();
+        String regularId = parse(send("POST", "", registrationBody(regularUsername,
+                regularUsername + "@example.test", "+1-555-0335", "5 Internal Way"), LIBRARIAN_TOKEN))
+                .path("id").asText();
+        assertThat(send("POST", "/" + regularId + "/delinquent", null, MEMBERS_TOKEN).statusCode())
+                .isEqualTo(403);
+        assertThat(send("POST", "/" + regularId + "/delinquent", null, null).statusCode()).isEqualTo(401);
+    }
+
+    @Test
     void validatesInputAndRejectsDuplicatesAndUnknownMembers() throws Exception {
         HttpResponse<String> invalid = send("POST", "", """
                 {"username":"!","displayName":"","email":"not-an-email","phone":"abc","address":""}

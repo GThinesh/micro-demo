@@ -41,6 +41,8 @@ spec:
               value: http://localhost:8000/auth/realms/library
             - name: MEMBERS_BASE_URL
               value: http://members.dev.svc.cluster.local:8080/api/members
+            - name: FINES_BASE_URL
+              value: http://fines.dev.svc.cluster.local:8080/api/fines
             - name: CATALOG_GRPC_TARGET
               value: catalog.dev.svc.cluster.local:9090
             - name: CATALOG_REST_URL
@@ -51,6 +53,8 @@ spec:
               value: http://redpanda.redpanda.svc.cluster.local:8081
             - name: CIRCULATION_LOAN_DAYS
               value: "14"
+            - name: CIRCULATION_MAX_ACTIVE_LOANS
+              value: "5"
           readinessProbe:
             httpGet:
               path: /api/circulation/actuator/health/readiness
@@ -62,9 +66,10 @@ spec:
             httpGet:
               path: /api/circulation/actuator/health/liveness
               port: http
-            initialDelaySeconds: 30
+            initialDelaySeconds: 60
             periodSeconds: 10
-            failureThreshold: 6
+            timeoutSeconds: 5
+            failureThreshold: 12
           resources:
             requests:
               cpu: 100m

@@ -108,7 +108,7 @@ export function BookDetailPage({ id }: { id: string }) {
               </p>
             )}
             {borrowMutation.isError && (
-              <p className="state error borrow-status" role="alert">
+              <p className="state error borrow-status" role="alert" data-testid="borrow-error">
                 Could not borrow this book: {borrowMutation.error.message}
               </p>
             )}

@@ -26,9 +26,13 @@ spring:
 circulation:
   issuer: ${CIRCULATION_ISSUER:http://localhost:8000/auth/realms/library}
   loan-days: ${CIRCULATION_LOAN_DAYS:14}
+  max-active-loans: ${CIRCULATION_MAX_ACTIVE_LOANS:5}
   members:
     base-url: ${MEMBERS_BASE_URL:http://members.dev.svc.cluster.local:8080/api/members}
     timeout-ms: ${MEMBERS_TIMEOUT_MS:3000}
+  fines:
+    base-url: ${FINES_BASE_URL:http://fines.dev.svc.cluster.local:8080/api/fines}
+    timeout-ms: ${FINES_TIMEOUT_MS:3000}
   catalog:
     grpc-target: ${CATALOG_GRPC_TARGET:catalog.dev.svc.cluster.local:9090}
     grpc-timeout-ms: ${CATALOG_GRPC_TIMEOUT_MS:5000}

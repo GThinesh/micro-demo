@@ -68,13 +68,19 @@ class CirculationApiIntegrationTest {
     private static final UUID MEMBER2_ID = UUID.fromString("cccccccc-2222-2222-2222-222222222222");
     private static final UUID SUSPENDED_ID = UUID.fromString("dddddddd-3333-3333-3333-333333333333");
     private static final UUID DELINQUENT_ID = UUID.fromString("eeeeeeee-4444-4444-4444-444444444444");
+    private static final UUID FINE_MEMBER_ID = UUID.fromString("ffffffff-5555-5555-5555-555555555555");
+    private static final UUID LIMIT_MEMBER_ID = UUID.fromString("abababab-6666-6666-6666-666666666666");
 
     private static final Map<String, StubMember> MEMBERS = Map.of(
             "member1", new StubMember(MEMBER1_ID, "member1", "ACTIVE"),
             "member2", new StubMember(MEMBER2_ID, "member2", "ACTIVE"),
             "member_suspended", new StubMember(SUSPENDED_ID, "member_suspended", "SUSPENDED"),
-            "member_delinquent", new StubMember(DELINQUENT_ID, "member_delinquent", "DELINQUENT"));
+            "member_delinquent", new StubMember(DELINQUENT_ID, "member_delinquent", "DELINQUENT"),
+            "member_fine", new StubMember(FINE_MEMBER_ID, "member_fine", "ACTIVE"),
+            "member_limit", new StubMember(LIMIT_MEMBER_ID, "member_limit", "ACTIVE"));
 
+    private static final Map<String, Long> FINES_OUTSTANDING = new java.util.concurrent.ConcurrentHashMap<>();
+    private static final AtomicBoolean FINES_UNAVAILABLE = new AtomicBoolean();
     private static final AtomicBoolean MEMBERS_UNAVAILABLE = new AtomicBoolean();
     private static final ObjectMapper JSON = new ObjectMapper();
     private static final FakeCatalogGrpc CATALOG = FakeCatalogGrpc.start();
@@ -101,6 +107,8 @@ class CirculationApiIntegrationTest {
                 () -> "http://127.0.0.1:" + STUB_HTTP.getAddress().getPort() + "/api/members");
         registry.add("circulation.catalog.rest-base-url",
                 () -> "http://127.0.0.1:" + STUB_HTTP.getAddress().getPort() + "/api/catalog");
+        registry.add("circulation.fines.base-url",
+                () -> "http://127.0.0.1:" + STUB_HTTP.getAddress().getPort() + "/api/fines");
         registry.add("circulation.catalog.grpc-target", () -> "127.0.0.1:" + CATALOG.port());
         registry.add("circulation.events.kafka-bootstrap-servers", CirculationApiIntegrationTest::bootstrapServers);
         registry.add("circulation.events.schema-registry-url", REDPANDA::getSchemaRegistryAddress);
@@ -125,6 +133,8 @@ class CirculationApiIntegrationTest {
     @AfterAll
     static void stopStubs() {
         MEMBERS_UNAVAILABLE.set(false);
+        FINES_UNAVAILABLE.set(false);
+        FINES_OUTSTANDING.clear();
         CATALOG.setUnavailable(false);
         CATALOG.stop();
         STUB_HTTP.stop(0);
@@ -150,6 +160,10 @@ class CirculationApiIntegrationTest {
             String path = exchange.getRequestURI().getPath();
             if ("/api/members/me".equals(path)) {
                 handleMemberMe(exchange);
+                return;
+            }
+            if ("/api/fines/me/summary".equals(path)) {
+                handleFinesSummary(exchange);
                 return;
             }
             if (path.startsWith("/api/catalog/books/")) {
@@ -186,6 +200,29 @@ class CirculationApiIntegrationTest {
                 "username", member.username(),
                 "displayName", member.username(),
                 "status", member.status())));
+    }
+
+    private static void handleFinesSummary(HttpExchange exchange) throws IOException {
+        if (FINES_UNAVAILABLE.get()) {
+            respond(exchange, 503, "{\"detail\":\"fines unavailable\"}");
+            return;
+        }
+        String authorization = exchange.getRequestHeaders().getFirst("Authorization");
+        if (authorization == null || !authorization.startsWith("Bearer ")) {
+            respond(exchange, 401, "{\"detail\":\"missing token\"}");
+            return;
+        }
+        String username = jwtUsername(authorization.substring(7));
+        if (username == null || !MEMBERS.containsKey(username)) {
+            respond(exchange, 404, "{\"detail\":\"no member profile\"}");
+            return;
+        }
+        long outstanding = FINES_OUTSTANDING.getOrDefault(username, 0L);
+        respond(exchange, 200, JSON.writeValueAsString(Map.of(
+                "totalOutstanding", outstanding,
+                "currency", "INR",
+                "delinquencyThreshold", 200,
+                "delinquent", outstanding > 200)));
     }
 
     private static String jwtUsername(String token) {
@@ -472,12 +509,136 @@ class CirculationApiIntegrationTest {
     }
 
     @Test
+    void borrowBlockedByUnpaidFinesCompensatesByReleasingCopyAndLeavesNoLoan() throws Exception {
+        FINES_OUTSTANDING.put("member_fine", 25L);
+        try {
+            UUID bookId = newBook(1);
+            String token = CirculationTestTokens.memberToken("member_fine");
+            int reserveBefore = CATALOG.reserveCalls();
+            int releaseBefore = CATALOG.releaseCalls();
+
+            HttpResponse<String> response = send("POST", "/loans", borrowJson(bookId), token);
+
+            assertThat(response.statusCode()).as("body=%s", response.body()).isEqualTo(409);
+            JsonNode problem = parse(response);
+            assertThat(problem.path("detail").asText())
+                    .isEqualTo("Borrowing blocked: unpaid fines of ₹25");
+            assertThat(loanCount(bookId)).isZero();
+            assertThat(CATALOG.reserveCalls()).isEqualTo(reserveBefore + 1);
+            assertThat(CATALOG.releaseCalls()).isEqualTo(releaseBefore + 1);
+            assertThat(CATALOG.availableCount(bookId)).isEqualTo(1);
+
+            Map<String, Object> sagaRow = jdbc.sql("""
+                    SELECT id, loan_id, copy_id, state, failure_reason
+                    FROM borrow_saga WHERE book_id = :bookId
+                    """).param("bookId", bookId).query().singleRow();
+            assertThat(sagaRow.get("state")).isEqualTo("COMPENSATED");
+            assertThat(sagaRow.get("loan_id")).isNull();
+            assertThat(sagaRow.get("copy_id")).isNotNull();
+            assertThat(sagaRow.get("failure_reason").toString()).contains("unpaid fines of ₹25");
+
+            JsonNode saga = parse(send("GET", "/sagas/" + sagaRow.get("id"), null, token));
+            assertThat(saga.path("state").asText()).isEqualTo("COMPENSATED");
+            assertThat(saga.path("failureReason").asText()).contains("unpaid fines of ₹25");
+            assertThat(saga.path("loanId").isNull()).isTrue();
+            assertThat(saga.path("copyId").asText()).isEqualTo(sagaRow.get("copy_id").toString());
+            List<String> toStates = new ArrayList<>();
+            saga.path("transitions").forEach(transition -> toStates.add(transition.path("toState").asText()));
+            assertThat(toStates).containsExactly(
+                    "STARTED", "MEMBER_VERIFIED", "COPIES_RESERVED", "COMPENSATING", "COMPENSATED");
+
+            Long outboxRows = jdbc.sql("""
+                    SELECT count(*) FROM outbox WHERE payload LIKE :needle
+                    """).param("needle", "%" + bookId + "%").query(Long.class).single();
+            assertThat(outboxRows).isZero();
+        } finally {
+            FINES_OUTSTANDING.remove("member_fine");
+        }
+    }
+
+    @Test
+    void borrowFailsClosedAndCompensatesWhenFinesServiceIsUnavailable() throws Exception {
+        UUID bookId = newBook(1);
+        String token = CirculationTestTokens.memberToken("member1");
+        int reserveBefore = CATALOG.reserveCalls();
+        int releaseBefore = CATALOG.releaseCalls();
+        FINES_UNAVAILABLE.set(true);
+        try {
+            HttpResponse<String> response = send("POST", "/loans", borrowJson(bookId), token);
+
+            assertThat(response.statusCode()).as("body=%s", response.body()).isEqualTo(503);
+            assertThat(parse(response).path("detail").asText()).contains("Fines service is unavailable");
+            assertThat(loanCount(bookId)).isZero();
+            assertThat(CATALOG.reserveCalls()).isEqualTo(reserveBefore + 1);
+            assertThat(CATALOG.releaseCalls()).isEqualTo(releaseBefore + 1);
+            assertThat(CATALOG.availableCount(bookId)).isEqualTo(1);
+
+            Map<String, Object> sagaRow = jdbc.sql("""
+                    SELECT id, state, failure_reason FROM borrow_saga WHERE book_id = :bookId
+                    """).param("bookId", bookId).query().singleRow();
+            assertThat(sagaRow.get("state")).isEqualTo("COMPENSATED");
+            assertThat(sagaRow.get("failure_reason").toString()).contains("fines service unavailable");
+            JsonNode saga = parse(send("GET", "/sagas/" + sagaRow.get("id"), null, token));
+            List<String> toStates = new ArrayList<>();
+            saga.path("transitions").forEach(transition -> toStates.add(transition.path("toState").asText()));
+            assertThat(toStates).containsExactly(
+                    "STARTED", "MEMBER_VERIFIED", "COPIES_RESERVED", "COMPENSATING", "COMPENSATED");
+        } finally {
+            FINES_UNAVAILABLE.set(false);
+        }
+    }
+
+    @Test
+    void borrowBlockedByMaxActiveLoansWithoutReserving() throws Exception {
+        String token = CirculationTestTokens.memberToken("member_limit");
+        Instant now = Instant.now().minus(2, ChronoUnit.DAYS);
+        for (int index = 0; index < 5; index++) {
+            jdbc.sql("""
+                    INSERT INTO loans (id, member_id, member_username, book_id, copy_id, book_title,
+                                       book_author, borrowed_at, due_at, returned_at, status, saga_id)
+                    VALUES (:id, :memberId, :username, :bookId, :copyId, 'Seed', 'Seed',
+                            :borrowedAt, :dueAt, NULL, 'ACTIVE', :sagaId)
+                    """)
+                    .param("id", UUID.randomUUID())
+                    .param("memberId", LIMIT_MEMBER_ID)
+                    .param("username", "member_limit")
+                    .param("bookId", UUID.randomUUID())
+                    .param("copyId", UUID.randomUUID())
+                    .param("borrowedAt", OffsetDateTime.ofInstant(now, java.time.ZoneOffset.UTC))
+                    .param("dueAt", OffsetDateTime.ofInstant(now.plus(14, ChronoUnit.DAYS),
+                            java.time.ZoneOffset.UTC))
+                    .param("sagaId", UUID.randomUUID())
+                    .update();
+        }
+        UUID bookId = newBook(1);
+        int reserveBefore = CATALOG.reserveCalls();
+
+        HttpResponse<String> response = send("POST", "/loans", borrowJson(bookId), token);
+
+        assertThat(response.statusCode()).as("body=%s", response.body()).isEqualTo(409);
+        assertThat(parse(response).path("detail").asText())
+                .isEqualTo("Borrowing blocked: maximum of 5 active loans reached");
+        assertThat(loanCount(bookId)).isZero();
+        assertThat(CATALOG.reserveCalls()).isEqualTo(reserveBefore);
+        assertThat(CATALOG.availableCount(bookId)).isEqualTo(1);
+        Map<String, Object> sagaRow = jdbc.sql("""
+                SELECT id, state, failure_reason FROM borrow_saga WHERE book_id = :bookId
+                """).param("bookId", bookId).query().singleRow();
+        assertThat(sagaRow.get("state")).isEqualTo("FAILED");
+        assertThat(sagaRow.get("failure_reason").toString()).contains("maximum of 5 active loans");
+        JsonNode saga = parse(send("GET", "/sagas/" + sagaRow.get("id"), null, token));
+        List<String> toStates = new ArrayList<>();
+        saga.path("transitions").forEach(transition -> toStates.add(transition.path("toState").asText()));
+        assertThat(toStates).containsExactly("STARTED", "MEMBER_VERIFIED", "FAILED");
+    }
+
+    @Test
     void borrowMapsCatalogFailuresValidationAndUnavailableService() throws Exception {
         String token = CirculationTestTokens.memberToken("member1");
 
         UUID unknownBook = UUID.randomUUID();
         HttpResponse<String> notFound = send("POST", "/loans", borrowJson(unknownBook), token);
-        assertThat(notFound.statusCode()).isEqualTo(404);
+        assertThat(notFound.statusCode()).as("body=%s", notFound.body()).isEqualTo(404);
         assertThat(parse(notFound).path("detail").asText()).contains("Book " + unknownBook + " not found");
         assertThat(loanCount(unknownBook)).isZero();
         Map<String, Object> notFoundSaga = jdbc.sql("""
@@ -645,7 +806,8 @@ class CirculationApiIntegrationTest {
         assertThat(doc.path("paths").has("/loans/{id}/return")).isTrue();
         assertThat(doc.path("paths").has("/sagas/{id}")).isTrue();
         assertThat(doc.path("info").path("description").asText())
-                .contains("14-day", "STARTED", "COMPLETED", "FAILED", "ACTIVE", "RETURNED");
+                .contains("14-day", "STARTED", "COMPLETED", "FAILED", "ACTIVE", "RETURNED",
+                        "unpaid fines", "COMPENSATING", "COMPENSATED");
     }
 
     @Test

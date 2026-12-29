@@ -40,6 +40,9 @@ public class SecurityConfig {
                         .requestMatchers("/v3/api-docs/**", "/swagger-ui/**", "/swagger-ui.html").permitAll()
                         .requestMatchers("/error").permitAll()
                         .requestMatchers(HttpMethod.GET, "/me").hasAnyRole("member", "librarian", "admin")
+                        // Mesh-only: Kong terminates /api/members/internal with 404 and dev STRICT
+                        // ambient mTLS only admits mesh-enrolled workloads.
+                        .requestMatchers("/internal/**").permitAll()
                         .anyRequest().hasAnyRole("librarian", "admin"))
                 .oauth2ResourceServer(oauth2 -> oauth2
                         .jwt(jwt -> jwt.jwtAuthenticationConverter(jwtAuthenticationConverter)));

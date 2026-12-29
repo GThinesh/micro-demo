@@ -71,3 +71,32 @@ export interface Loan {
   sagaId: string;
   sagaState: BorrowSagaState | null;
 }
+
+export type FineStatus = 'UNPAID' | 'PAID';
+
+export interface Fine {
+  id: string;
+  loanId: string;
+  memberId: string;
+  bookId: string;
+  copyId: string | null;
+  dailyRate: number;
+  accruedDays: number;
+  accruedAmount: number;
+  paidAmount: number;
+  outstanding: number;
+  currency: string;
+  status: FineStatus;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface MemberFinesResponse {
+  memberId: string;
+  fines: Fine[];
+  totalOutstanding: number;
+  currency: string;
+  dailyRate: number;
+  delinquencyThreshold: number;
+  delinquent: boolean;
+}

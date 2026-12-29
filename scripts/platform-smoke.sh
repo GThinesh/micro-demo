@@ -39,6 +39,9 @@ kubectl -n dev rollout status statefulset/minio --timeout=120s >/dev/null 2>&1 \
 kubectl -n dev get deployment circulation >/dev/null 2>&1 || fail "circulation deployment missing"
 kubectl -n dev rollout status deployment/circulation --timeout=120s >/dev/null 2>&1 \
   || fail "circulation is not ready"
+kubectl -n dev get deployment fines >/dev/null 2>&1 || fail "fines deployment missing"
+kubectl -n dev rollout status deployment/fines --timeout=120s >/dev/null 2>&1 \
+  || fail "fines is not ready"
 
 code="$(curl -s -o /dev/null -w '%{http_code}' "http://localhost:${KONG_HOST_PORT}/probe")"
 [ "$code" = "200" ] || fail "probe route through Kong returned HTTP $code (expected 200)"

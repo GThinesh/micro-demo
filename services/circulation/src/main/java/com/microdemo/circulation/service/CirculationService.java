@@ -3,6 +3,7 @@ package com.microdemo.circulation.service;
 import com.microdemo.circulation.api.ApiException;
 import com.microdemo.circulation.api.LoanResponse;
 import com.microdemo.circulation.config.JwtRoles;
+import com.microdemo.circulation.domain.BorrowPolicy;
 import com.microdemo.circulation.domain.BorrowSagaState;
 import com.microdemo.circulation.domain.Loan;
 import com.microdemo.circulation.domain.LoanStatus;
@@ -23,10 +24,12 @@ import java.util.Optional;
 import java.util.UUID;
 
 /**
- * Orchestrates the borrow saga (verify member via Members REST -> reserve a
- * copy via Catalog gRPC -> create the Loan and outbox event) and the return
- * flow (release the copy via Catalog gRPC -> close the loan and outbox event).
- * Every saga step is persisted in SagaStateStore before the next one runs.
+ * Orchestrates the borrow saga: verify the member is ACTIVE via Members REST,
+ * enforce the max-active-loans rule, reserve a copy via Catalog gRPC, check
+ * the member's unpaid fines via Fines REST, then create the Loan and outbox
+ * event. Failure before reservation ends FAILED; a fines refusal (unpaid
+ * balance or Fines unavailable) or a loan-creation failure after reservation
+ * compensates by releasing the reserved copy via Catalog gRPC with no Loan row.
  */
 @Service
 public class CirculationService {
@@ -35,20 +38,25 @@ public class CirculationService {
     private static final String BEARER_PREFIX = "Bearer ";
 
     private final MembersClient members;
+    private final FinesClient fines;
     private final CatalogInventoryClient catalogInventory;
     private final CatalogRestClient catalogRest;
     private final LoanService loanService;
     private final SagaStateStore sagaStore;
+    private final BorrowPolicy borrowPolicy;
     private final Clock clock;
 
-    public CirculationService(MembersClient members, CatalogInventoryClient catalogInventory,
-                              CatalogRestClient catalogRest, LoanService loanService,
-                              SagaStateStore sagaStore, Clock clock) {
+    public CirculationService(MembersClient members, FinesClient fines,
+                              CatalogInventoryClient catalogInventory, CatalogRestClient catalogRest,
+                              LoanService loanService, SagaStateStore sagaStore,
+                              BorrowPolicy borrowPolicy, Clock clock) {
         this.members = members;
+        this.fines = fines;
         this.catalogInventory = catalogInventory;
         this.catalogRest = catalogRest;
         this.loanService = loanService;
         this.sagaStore = sagaStore;
+        this.borrowPolicy = borrowPolicy;
         this.clock = clock;
     }
 
@@ -73,6 +81,13 @@ public class CirculationService {
         }
         sagaStore.memberVerified(sagaId, member.id(), "member " + member.username() + " is ACTIVE");
 
+        long activeLoans = loanService.countActiveLoans(member.id());
+        if (!borrowPolicy.allows((int) activeLoans)) {
+            String reason = "maximum of " + borrowPolicy.maxActiveLoans() + " active loans reached";
+            sagaStore.transition(sagaId, BorrowSagaState.FAILED, reason);
+            throw new ApiException(HttpStatus.CONFLICT, "Borrowing blocked: " + reason);
+        }
+
         UUID copyId;
         try {
             List<UUID> reserved = catalogInventory.reserveCopies(bookId, 1);
@@ -94,6 +109,19 @@ public class CirculationService {
         }
         sagaStore.copiesReserved(sagaId, copyId, "reserved copy " + copyId);
 
+        FinesClient.FineSummary fineSummary;
+        try {
+            fineSummary = fines.fetchSummary(bearerToken);
+        } catch (FinesClient.FinesUnavailableException error) {
+            compensate(sagaId, bookId, copyId, "fines service unavailable: " + error.getMessage());
+            throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE, "Fines service is unavailable");
+        }
+        if (fineSummary.totalOutstanding() > 0) {
+            String reason = "unpaid fines of ₹" + fineSummary.totalOutstanding();
+            compensate(sagaId, bookId, copyId, reason);
+            throw new ApiException(HttpStatus.CONFLICT, "Borrowing blocked: " + reason);
+        }
+
         CatalogRestClient.BookInfo info = catalogRest.fetchBook(bookId).orElse(null);
         Loan loan;
         try {
@@ -108,7 +136,7 @@ public class CirculationService {
         } catch (RuntimeException error) {
             log.error("Loan creation failed after reserving copy {} for book {}: {}",
                     copyId, bookId, error.getMessage(), error);
-            compensate(sagaId, bookId, copyId, error.getMessage());
+            compensate(sagaId, bookId, copyId, "loan creation failed: " + error.getMessage());
             throw new ApiException(HttpStatus.INTERNAL_SERVER_ERROR, "Could not create the loan");
         }
         return LoanResponse.from(loan, sagaStore.findState(sagaId).orElse(null));
@@ -158,7 +186,7 @@ public class CirculationService {
 
     private void compensate(UUID sagaId, UUID bookId, UUID copyId, String cause) {
         try {
-            sagaStore.transition(sagaId, BorrowSagaState.COMPENSATING, "loan creation failed: " + cause);
+            sagaStore.transition(sagaId, BorrowSagaState.COMPENSATING, cause);
         } catch (RuntimeException error) {
             log.error("Unable to mark saga {} as COMPENSATING: {}", sagaId, error.getMessage());
         }

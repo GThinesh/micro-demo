@@ -4,6 +4,7 @@ import { AuthProvider, useAuth } from './auth-context';
 import { navigate, usePathname } from './navigation';
 import { BookDetailPage } from './pages/BookDetailPage';
 import { CatalogPage } from './pages/CatalogPage';
+import { FinesPage } from './pages/FinesPage';
 import { LoansPage } from './pages/LoansPage';
 import { MembersPage } from './pages/MembersPage';
 import { ProfilePage } from './pages/ProfilePage';
@@ -111,6 +112,17 @@ function NavLinks() {
       )}
       {user && (
         <a
+          href="/fines"
+          onClick={(event) => {
+            event.preventDefault();
+            navigate('/fines');
+          }}
+        >
+          Fines
+        </a>
+      )}
+      {user && (
+        <a
           href="/profile"
           onClick={(event) => {
             event.preventDefault();
@@ -145,6 +157,9 @@ function AppRoutes() {
   }
   if (pathname === '/loans') {
     return <LoansPage />;
+  }
+  if (pathname === '/fines') {
+    return <FinesPage />;
   }
   if (pathname === '/members') {
     return <MembersPage />;

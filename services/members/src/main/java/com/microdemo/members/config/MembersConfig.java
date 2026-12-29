@@ -37,7 +37,9 @@ public class MembersConfig {
                                 Email, phone and address are envelope-encrypted with a per-record AES-256-GCM data key
                                 wrapped by the Vault Transit key; plaintext is never stored in PostgreSQL.
                                 GET /me returns the signed-in member's own profile; all other endpoints require the
-                                librarian or admin role."""))
+                                librarian or admin role. GET /internal/by-username/{username} and
+                                POST /internal/{id}/delinquent are mesh-only, PII-free service-to-service endpoints
+                                used by Fines; Kong blocks /api/members/internal."""))
                 .components(new Components().addSecuritySchemes("bearerAuth",
                         new SecurityScheme().type(SecurityScheme.Type.HTTP).scheme("bearer").bearerFormat("JWT")));
     }

@@ -69,12 +69,16 @@ spec:
               path: /auth/health/ready
               port: management
             periodSeconds: 5
+            timeoutSeconds: 5
+            failureThreshold: 6
           livenessProbe:
             httpGet:
               path: /auth/health/live
               port: management
-            initialDelaySeconds: 30
+            initialDelaySeconds: 60
             periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 12
           volumeMounts:
             - name: realm-import
               mountPath: /opt/keycloak/data/import

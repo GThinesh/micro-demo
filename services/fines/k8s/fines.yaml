@@ -1,0 +1,92 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: fines
+  namespace: dev
+  labels:
+    app: fines
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: fines
+  template:
+    metadata:
+      labels:
+        app: fines
+    spec:
+      containers:
+        - name: fines
+          image: localhost:5001/micro-demo/fines:dev
+          imagePullPolicy: Always
+          ports:
+            - name: http
+              containerPort: 8080
+          env:
+            - name: DB_URL
+              value: jdbc:postgresql://postgres:5432/fines
+            - name: DB_USERNAME
+              valueFrom:
+                secretKeyRef:
+                  name: fines-db
+                  key: DB_USERNAME
+            - name: DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: fines-db
+                  key: DB_PASSWORD
+            - name: FINES_JWK_SET_URI
+              value: http://keycloak.dev.svc.cluster.local:8080/auth/realms/library/protocol/openid-connect/certs
+            - name: FINES_ISSUER
+              value: http://localhost:8000/auth/realms/library
+            - name: MEMBERS_BASE_URL
+              value: http://members.dev.svc.cluster.local:8080/api/members
+            - name: KAFKA_BOOTSTRAP_SERVERS
+              value: redpanda.redpanda.svc.cluster.local:9092
+            - name: SCHEMA_REGISTRY_URL
+              value: http://redpanda.redpanda.svc.cluster.local:8081
+            - name: FINES_DAILY_RATE
+              value: "5"
+            - name: FINES_GRACE_DAYS
+              value: "0"
+            - name: FINES_DELINQUENCY_THRESHOLD
+              value: "200"
+            - name: FINES_ACCRUAL_INTERVAL_MS
+              value: "30000"
+          readinessProbe:
+            httpGet:
+              path: /api/fines/actuator/health/readiness
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 5
+            failureThreshold: 24
+          livenessProbe:
+            httpGet:
+              path: /api/fines/actuator/health/liveness
+              port: http
+            initialDelaySeconds: 60
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 12
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              cpu: 1000m
+              memory: 640Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: fines
+  namespace: dev
+  labels:
+    app: fines
+spec:
+  selector:
+    app: fines
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http

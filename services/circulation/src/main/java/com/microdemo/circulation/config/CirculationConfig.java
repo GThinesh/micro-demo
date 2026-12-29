@@ -1,5 +1,6 @@
 package com.microdemo.circulation.config;
 
+import com.microdemo.circulation.domain.BorrowPolicy;
 import com.microdemo.circulation.domain.LoanPolicy;
 import io.swagger.v3.oas.models.OpenAPI;
 import io.swagger.v3.oas.models.info.Info;
@@ -27,6 +28,11 @@ public class CirculationConfig {
     }
 
     @Bean
+    BorrowPolicy borrowPolicy(@Value("${circulation.max-active-loans:5}") int maxActiveLoans) {
+        return new BorrowPolicy(maxActiveLoans);
+    }
+
+    @Bean
     JdbcClient jdbcClient(DataSource dataSource) {
         return JdbcClient.create(dataSource);
     }
@@ -38,6 +44,8 @@ public class CirculationConfig {
                 .version("v1")
                 .description("Library circulation: 14-day loans, returns, and the persisted borrow saga "
                         + "state machine (STARTED -> MEMBER_VERIFIED -> COPIES_RESERVED -> LOAN_CREATED -> "
-                        + "COMPLETED; FAILED/COMPENSATING/COMPENSATED on failure). Loan status is ACTIVE or RETURNED."));
+                        + "COMPLETED; FAILED/COMPENSATING/COMPENSATED on failure). Loan status is ACTIVE or RETURNED. "
+                        + "Borrowing requires an ACTIVE member, fewer than 5 active loans and no unpaid fines; "
+                        + "fines refusals release the reserved copy (COMPENSATING -> COMPENSATED)."));
     }
 }

@@ -72,6 +72,11 @@ public class LoanService {
         return loans.findAllByOrderByBorrowedAtDesc();
     }
 
+    @Transactional(readOnly = true)
+    public long countActiveLoans(UUID memberId) {
+        return loans.countByMemberIdAndStatus(memberId, LoanStatus.ACTIVE);
+    }
+
     @Transactional
     public Loan markReturned(UUID loanId, Instant returnedAt) {
         Loan loan = loans.findById(loanId)

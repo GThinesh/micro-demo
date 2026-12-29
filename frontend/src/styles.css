@@ -744,6 +744,35 @@ a {
   background: rgb(109 100 89 / 12%);
 }
 
+.member-status.status-paid {
+  color: var(--good);
+  background: rgb(47 107 69 / 12%);
+}
+
+.member-status.status-unpaid {
+  color: var(--accent);
+  background: rgb(138 59 46 / 14%);
+}
+
+.fines-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 1rem;
+  margin-top: 1.5rem;
+}
+
+.fines-total {
+  margin: 0;
+  font-size: 1.25rem;
+  font-weight: 700;
+}
+
+.fines-summary .state.error {
+  margin-top: 0;
+}
+
 @media (max-width: 620px) {
   .detail-header {
     grid-template-columns: 1fr;

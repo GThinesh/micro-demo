@@ -35,6 +35,18 @@ class BorrowSagaStateMachineTest {
                 .isTrue();
         assertThat(BorrowSagaStateMachine.canTransition(
                 BorrowSagaState.LOAN_CREATED, BorrowSagaState.COMPENSATING)).isTrue();
+        // Fines refusal after reservation walks COPIES_RESERVED -> COMPENSATING -> COMPENSATED.
+        BorrowSagaState afterFinesRefusal = BorrowSagaStateMachine.transition(
+                BorrowSagaState.COPIES_RESERVED, BorrowSagaState.COMPENSATING);
+        assertThat(BorrowSagaStateMachine.transition(afterFinesRefusal, BorrowSagaState.COMPENSATED))
+                .isEqualTo(BorrowSagaState.COMPENSATED);
+        // A compensation failure still records FAILED.
+        assertThat(BorrowSagaStateMachine.transition(BorrowSagaState.COMPENSATING, BorrowSagaState.FAILED))
+                .isEqualTo(BorrowSagaState.FAILED);
+        assertThat(BorrowSagaStateMachine.canTransition(BorrowSagaState.COMPENSATING, BorrowSagaState.COMPLETED))
+                .isFalse();
+        assertThat(BorrowSagaStateMachine.canTransition(BorrowSagaState.COMPENSATED, BorrowSagaState.FAILED))
+                .isFalse();
     }
 
     @Test

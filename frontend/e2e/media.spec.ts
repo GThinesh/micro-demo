@@ -104,6 +104,9 @@ test('librarian manages a book with cover and e-book; member sees the cover', as
   }
   await expect(page.getByRole('button', { name: 'Sign in' })).toBeVisible();
 
+  // The catalog grid loads cover thumbnails in parallel; let the per-second
+  // Kong rate-limit window reset before requesting this book's detail and cover.
+  await page.waitForTimeout(1200);
   await page.goto(`/books/${bookId}`);
   await expect(page.getByRole('heading', { level: 1, name: editedTitle })).toBeVisible();
   await expect(page.getByText('Manage this book')).toHaveCount(0);

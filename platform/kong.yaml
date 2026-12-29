@@ -116,6 +116,33 @@ data:
               - PATCH
               - DELETE
             strip_path: false
+      - name: fines
+        url: http://fines.dev.svc.cluster.local:8080
+        routes:
+          - name: fines-api-read
+            paths:
+              - /api/fines
+            methods:
+              - GET
+              - HEAD
+              - OPTIONS
+            strip_path: false
+          - name: fines-api-write
+            paths:
+              - /api/fines
+            methods:
+              - POST
+              - PUT
+              - PATCH
+              - DELETE
+            strip_path: false
+      - name: members-internal-deny
+        url: http://members.dev.svc.cluster.local:8080
+        routes:
+          - name: members-internal-deny
+            paths:
+              - ~/api/members/internal
+            strip_path: false
       - name: catalog-partner
         url: http://catalog.dev.svc.cluster.local:8080/api/catalog
         routes:
@@ -257,6 +284,41 @@ data:
           limit_by: ip
           second: 10
           minute: 600
+      - name: jwt
+        route: fines-api-read
+        config:
+          key_claim_name: iss
+          claims_to_verify:
+            - exp
+          header_names:
+            - authorization
+      - name: rate-limiting
+        route: fines-api-read
+        config:
+          policy: local
+          limit_by: ip
+          second: 10
+          minute: 600
+      - name: jwt
+        route: fines-api-write
+        config:
+          key_claim_name: iss
+          claims_to_verify:
+            - exp
+          header_names:
+            - authorization
+      - name: rate-limiting
+        route: fines-api-write
+        config:
+          policy: local
+          limit_by: ip
+          second: 10
+          minute: 600
+      - name: request-termination
+        route: members-internal-deny
+        config:
+          status_code: 404
+          message: "Not found"
       - name: key-auth
         route: partner-catalog-read
         config:

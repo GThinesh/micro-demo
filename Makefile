@@ -3,7 +3,7 @@ SHELL := bash
 WSL_DISTRO ?= Ubuntu
 WSL = MSYS_NO_PATHCONV=1 wsl.exe -d "$(WSL_DISTRO)" --cd "$(CURDIR)" --
 
-.PHONY: help doctor test-doctor test-platform check-distro up down smoke build deploy test-catalog test-search test-members test-circulation test-services test-e2e test-mesh verify-events verify-member-events verify-circulation-events check-event-schema seed-vault test-vault-pii
+.PHONY: help doctor test-doctor test-platform check-distro up down smoke build deploy test-catalog test-search test-members test-circulation test-fines test-services test-e2e test-mesh verify-events verify-member-events verify-circulation-events verify-fines-events check-event-schema seed-vault test-vault-pii
 
 help:
 	@echo "Targets:"
@@ -19,12 +19,14 @@ help:
 	@echo "  test-search    Run search unit + Testcontainers integration tests in WSL (Postgres, Redpanda, Meilisearch)"
 	@echo "  test-members   Run members unit + Testcontainers integration tests in WSL (Postgres, Redpanda, Vault)"
 	@echo "  test-circulation  Run circulation unit + Testcontainers integration tests in WSL (Postgres, Redpanda, fake gRPC/HTTP stubs)"
-	@echo "  test-services  Run catalog, search, members and circulation service test suites in WSL"
+	@echo "  test-fines     Run fines unit + Testcontainers integration tests in WSL (Postgres, Redpanda, Members HTTP stub)"
+	@echo "  test-services  Run catalog, search, members, circulation and fines service test suites in WSL"
 	@echo "  test-e2e       Run Playwright journeys against the deployed platform"
 	@echo "  test-mesh      Prove ambient STRICT mTLS: non-mesh denied, mesh allowed, identity/metrics"
 	@echo "  verify-events  Consume and decode published catalog.events records from Redpanda"
 	@echo "  verify-member-events  Consume and decode published members.events records from Redpanda"
 	@echo "  verify-circulation-events  Consume and decode published circulation.events records from Redpanda"
+	@echo "  verify-fines-events  Consume and decode published fines.events records from Redpanda"
 	@echo "  check-event-schema  Prove the schema registry enforces BACKWARD compatibility"
 
 check-distro:
@@ -67,7 +69,10 @@ test-members: check-distro
 test-circulation: check-distro
 	@$(WSL) bash scripts/test-circulation.sh
 
-test-services: test-catalog test-search test-members test-circulation
+test-fines: check-distro
+	@$(WSL) bash scripts/test-fines.sh
+
+test-services: test-catalog test-search test-members test-circulation test-fines
 
 test-e2e:
 	@bash scripts/e2e.sh
@@ -83,6 +88,9 @@ verify-member-events: check-distro
 
 verify-circulation-events: check-distro
 	@$(WSL) bash scripts/verify-circulation-event.sh
+
+verify-fines-events: check-distro
+	@$(WSL) bash scripts/verify-fines-event.sh
 
 check-event-schema: check-distro
 	@$(WSL) bash scripts/check-event-schema.sh

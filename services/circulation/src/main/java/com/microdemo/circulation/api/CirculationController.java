@@ -34,8 +34,9 @@ public class CirculationController {
     @PostMapping("/loans")
     @ResponseStatus(HttpStatus.CREATED)
     @Operation(summary = "Borrow an available book",
-            description = "Runs the borrow saga: verifies the member is ACTIVE, reserves a copy over Catalog "
-                    + "gRPC, creates a 14-day loan and records loan.borrowed.")
+            description = "Runs the borrow saga: verifies the member is ACTIVE, enforces the max-active-loans "
+                    + "limit, reserves a copy over Catalog gRPC, checks unpaid fines via Fines, then creates a "
+                    + "14-day loan and records loan.borrowed. A fines refusal compensates by releasing the copy.")
     public LoanResponse borrow(@Valid @RequestBody BorrowRequest request,
                                @AuthenticationPrincipal Jwt jwt,
                                @RequestHeader(HttpHeaders.AUTHORIZATION) String authorization) {

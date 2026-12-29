@@ -1,0 +1,66 @@
+server:
+  port: 8080
+  servlet:
+    context-path: /api/fines
+  tomcat:
+    # Keep /api/fines itself as the fines collection endpoint instead of
+    # Tomcat's context-root 302 redirect to /api/fines/.
+    redirect-context-root: false
+
+spring:
+  application:
+    name: fines
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/fines}
+    username: ${DB_USERNAME:fines}
+    password: ${DB_PASSWORD}
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
+  security:
+    oauth2:
+      resourceserver:
+        jwt:
+          jwk-set-uri: ${FINES_JWK_SET_URI:http://keycloak.dev.svc.cluster.local:8080/auth/realms/library/protocol/openid-connect/certs}
+
+fines:
+  issuer: ${FINES_ISSUER:http://localhost:8000/auth/realms/library}
+  daily-rate: ${FINES_DAILY_RATE:5}
+  grace-days: ${FINES_GRACE_DAYS:0}
+  delinquency-threshold: ${FINES_DELINQUENCY_THRESHOLD:200}
+  accrual:
+    interval-ms: ${FINES_ACCRUAL_INTERVAL_MS:60000}
+    enabled: ${FINES_ACCRUAL_ENABLED:true}
+  members:
+    base-url: ${MEMBERS_BASE_URL:http://members.dev.svc.cluster.local:8080/api/members}
+    timeout-ms: ${MEMBERS_TIMEOUT_MS:3000}
+  events:
+    topic: ${FINES_EVENTS_TOPIC:fines.events}
+    schema-subject: ${FINES_EVENTS_SUBJECT:fines.events-value}
+    kafka-bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:redpanda.redpanda.svc.cluster.local:9092}
+    schema-registry-url: ${SCHEMA_REGISTRY_URL:http://redpanda.redpanda.svc.cluster.local:8081}
+    circulation-topic: ${FINES_CIRCULATION_TOPIC:circulation.events}
+    group-id: ${FINES_CONSUMER_GROUP:fines-accrual}
+    consumer-enabled: ${FINES_CONSUMER_ENABLED:true}
+    poll-interval-ms: ${FINES_CONSUMER_POLL_INTERVAL_MS:500}
+  outbox:
+    enabled: ${FINES_OUTBOX_ENABLED:true}
+    poll-interval-ms: ${FINES_OUTBOX_POLL_INTERVAL_MS:1000}
+    batch-size: ${FINES_OUTBOX_BATCH_SIZE:20}
+
+springdoc:
+  api-docs:
+    path: /v3/api-docs
+    version: OPENAPI_3_1
+  swagger-ui:
+    path: /swagger-ui.html
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics
+  endpoint:
+    health:
+      probes:
+        enabled: true

@@ -28,6 +28,10 @@ if [ ! -f services/circulation/target/circulation.jar ]; then
   echo "deploy: services/circulation/target/circulation.jar missing; run make build first" >&2
   exit 1
 fi
+if [ ! -f services/fines/target/fines.jar ]; then
+  echo "deploy: services/fines/target/fines.jar missing; run make build first" >&2
+  exit 1
+fi
 if [ ! -f frontend/dist/index.html ]; then
   echo "deploy: frontend/dist/index.html missing; run make build first" >&2
   exit 1
@@ -105,6 +109,20 @@ ensure_circulation_database() {
   fi
 }
 
+ensure_fines_database() {
+  local password
+  password="$(kubectl -n dev get secret fines-db -o jsonpath='{.data.DB_PASSWORD}' | base64 -d)"
+  kubectl -n dev exec statefulset/postgres -- psql -U postgres -v ON_ERROR_STOP=1 \
+    -c "DO \$\$ BEGIN IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'fines') THEN CREATE ROLE fines LOGIN; END IF; END \$\$;" >/dev/null
+  kubectl -n dev exec statefulset/postgres -- psql -U postgres -v ON_ERROR_STOP=1 \
+    -c "ALTER ROLE fines WITH LOGIN PASSWORD '${password}';" >/dev/null
+  if ! kubectl -n dev exec statefulset/postgres -- psql -U postgres -tAc \
+      "SELECT 1 FROM pg_database WHERE datname = 'fines'" | grep -q 1; then
+    kubectl -n dev exec statefulset/postgres -- psql -U postgres -v ON_ERROR_STOP=1 \
+      -c "CREATE DATABASE fines OWNER fines;" >/dev/null
+  fi
+}
+
 ensure_secret postgres-admin --from-literal=POSTGRES_PASSWORD="$(random_password)"
 ensure_secret catalog-db \
   --from-literal=DB_USERNAME=catalog \
@@ -120,6 +138,9 @@ ensure_secret members-db \
   --from-literal=DB_PASSWORD="$(random_password)"
 ensure_secret circulation-db \
   --from-literal=DB_USERNAME=circulation \
+  --from-literal=DB_PASSWORD="$(random_password)"
+ensure_secret fines-db \
+  --from-literal=DB_USERNAME=fines \
   --from-literal=DB_PASSWORD="$(random_password)"
 ensure_secret vault-dev-root-token \
   --from-literal=VAULT_DEV_ROOT_TOKEN_ID="$(random_password)"
@@ -140,6 +161,8 @@ podman build -q -t "${IMAGE_BASE}/members:${TAG}" -f services/members/Dockerfile
 podman push -q --tls-verify=false "${IMAGE_BASE}/members:${TAG}"
 podman build -q -t "${IMAGE_BASE}/circulation:${TAG}" -f services/circulation/Dockerfile services/circulation
 podman push -q --tls-verify=false "${IMAGE_BASE}/circulation:${TAG}"
+podman build -q -t "${IMAGE_BASE}/fines:${TAG}" -f services/fines/Dockerfile services/fines
+podman push -q --tls-verify=false "${IMAGE_BASE}/fines:${TAG}"
 podman build -q -t "${IMAGE_BASE}/frontend:${TAG}" -f frontend/Dockerfile frontend
 podman push -q --tls-verify=false "${IMAGE_BASE}/frontend:${TAG}"
 
@@ -149,6 +172,7 @@ ensure_keycloak_database
 ensure_search_database
 ensure_members_database
 ensure_circulation_database
+ensure_fines_database
 
 echo "deploy: applying Keycloak realm and deployment"
 kubectl -n dev create configmap keycloak-realm \
@@ -162,9 +186,20 @@ KEYCLOAK_KEY_TMP="$(mktemp)"
 trap 'rm -f "$KONG_TMP" "$KEYCLOAK_KEY_TMP"' EXIT
 
 echo "deploy: rendering Kong declarative config from Keycloak realm JWKS and partner API key"
-kubectl get --raw \
-  "/api/v1/namespaces/dev/services/http:keycloak:8080/proxy/auth/realms/library/protocol/openid-connect/certs" \
-  | python3 scripts/jwks-public-key.py > "$KEYCLOAK_KEY_TMP"
+jwks_ready=0
+for _ in $(seq 1 30); do
+  if kubectl get --raw \
+    "/api/v1/namespaces/dev/services/http:keycloak:8080/proxy/auth/realms/library/protocol/openid-connect/certs" \
+    2>/dev/null | python3 scripts/jwks-public-key.py > "$KEYCLOAK_KEY_TMP" 2>/dev/null; then
+    jwks_ready=1
+    break
+  fi
+  sleep 2
+done
+if [ "$jwks_ready" != 1 ]; then
+  echo "deploy: could not fetch Keycloak JWKS; Keycloak is not ready" >&2
+  exit 1
+fi
 PARTNER_API_KEY="$(kubectl -n dev get secret partner-api -o jsonpath='{.data.API_KEY}' | base64 -d)"
 python3 scripts/render-kong-config.py platform/kong.yaml "$KEYCLOAK_KEY_TMP" "$PARTNER_API_KEY" > "$KONG_TMP"
 
@@ -195,6 +230,8 @@ kubectl apply -f services/search/k8s/search.yaml
 kubectl -n dev set image deployment/search search="${IMAGE_BASE}/search:${TAG}" >/dev/null
 kubectl apply -f services/members/k8s/members.yaml
 kubectl -n dev set image deployment/members members="${IMAGE_BASE}/members:${TAG}" >/dev/null
+kubectl apply -f services/fines/k8s/fines.yaml
+kubectl -n dev set image deployment/fines fines="${IMAGE_BASE}/fines:${TAG}" >/dev/null
 kubectl apply -f services/circulation/k8s/circulation.yaml
 kubectl -n dev set image deployment/circulation circulation="${IMAGE_BASE}/circulation:${TAG}" >/dev/null
 kubectl apply -f frontend/k8s/frontend.yaml
@@ -206,7 +243,8 @@ kubectl -n kong rollout restart deployment/kong >/dev/null
 kubectl -n dev rollout status deployment/catalog --timeout=240s
 kubectl -n dev rollout status deployment/search --timeout=240s
 kubectl -n dev rollout status deployment/members --timeout=240s
+kubectl -n dev rollout status deployment/fines --timeout=240s
 kubectl -n dev rollout status deployment/circulation --timeout=240s
 kubectl -n dev rollout status deployment/frontend --timeout=120s
 kubectl -n kong rollout status deployment/kong --timeout=120s
-echo "deploy: catalog + search + members + circulation slice is live behind Kong on http://localhost:${KONG_HOST_PORT}"
+echo "deploy: catalog + search + members + fines + circulation slice is live behind Kong on http://localhost:${KONG_HOST_PORT}"

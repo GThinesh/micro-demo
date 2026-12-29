@@ -1,10 +1,11 @@
 import { accessToken } from './auth';
-import type { BookDetail, BookSummary, Copy, Loan, Member, SearchResponse } from './types';
+import type { BookDetail, BookSummary, Copy, Fine, Loan, Member, MemberFinesResponse, SearchResponse } from './types';
 
 const BASE = '/api/catalog';
 const SEARCH_BASE = '/api/search';
 const MEMBERS_BASE = '/api/members';
 const CIRCULATION_BASE = '/api/circulation';
+const FINES_BASE = '/api/fines';
 
 async function getJson<T>(url: string): Promise<T> {
   const response = await fetch(url);
@@ -178,4 +179,20 @@ export async function returnLoan(id: string): Promise<Loan> {
     throw new Error(await errorMessage(response));
   }
   return response.json() as Promise<Loan>;
+}
+
+export function fetchMyFines(): Promise<MemberFinesResponse> {
+  return authGetJson<MemberFinesResponse>(`${FINES_BASE}/me`);
+}
+
+export async function payFine(id: string): Promise<Fine> {
+  const authHeaders = await authorizationHeader();
+  const response = await fetch(`${FINES_BASE}/${encodeURIComponent(id)}/pay`, {
+    method: 'POST',
+    headers: authHeaders,
+  });
+  if (!response.ok) {
+    throw new Error(await errorMessage(response));
+  }
+  return response.json() as Promise<Fine>;
 }

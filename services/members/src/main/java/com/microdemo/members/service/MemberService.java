@@ -1,6 +1,8 @@
 package com.microdemo.members.service;
 
 import com.microdemo.members.api.ApiException;
+import com.microdemo.members.api.InternalDelinquencyResponse;
+import com.microdemo.members.api.InternalMemberIdentity;
 import com.microdemo.members.api.MemberRegistrationRequest;
 import com.microdemo.members.api.MemberResponse;
 import com.microdemo.members.api.MemberUpdateRequest;
@@ -91,6 +93,40 @@ public class MemberService {
     @Transactional
     public MemberResponse markDelinquent(UUID id) {
         return transition(id, MemberStatus.DELINQUENT, "member.delinquent");
+    }
+
+    /**
+     * PII-free identity lookup for mesh-only service-to-service callers such as
+     * Fines, which only needs the member id and status and must not depend on
+     * Vault Transit decryption.
+     */
+    @Transactional(readOnly = true)
+    public InternalMemberIdentity getIdentityByUsername(String username) {
+        Member member = members.findByUsername(username)
+                .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND,
+                        "No member profile is linked to username " + username));
+        return new InternalMemberIdentity(member.getId(), member.getUsername(), member.getStatus());
+    }
+
+    /**
+     * Idempotent service-to-service delinquency transition used by Fines over
+     * the mesh. Does not decrypt PII and does not fail when the member is
+     * already DELINQUENT or SUSPENDED (a suspended member stays suspended).
+     */
+    @Transactional
+    public InternalDelinquencyResponse markDelinquentInternal(UUID id) {
+        Member member = findMember(id);
+        MemberStatus previous = member.getStatus();
+        if (previous == MemberStatus.DELINQUENT) {
+            return new InternalDelinquencyResponse(member.getId(), member.getUsername(), previous, false);
+        }
+        if (previous == MemberStatus.ACTIVE) {
+            member.changeStatus(MemberStatus.DELINQUENT, clock.instant());
+            outbox.recordMemberEvent("member.delinquent", member, previous);
+            return new InternalDelinquencyResponse(member.getId(), member.getUsername(),
+                    member.getStatus(), true);
+        }
+        return new InternalDelinquencyResponse(member.getId(), member.getUsername(), previous, false);
     }
 
     private MemberResponse transition(UUID id, MemberStatus target, String eventType) {

@@ -107,7 +107,7 @@ kubectl apply -f platform/istio.yaml
 # Enroll pre-existing workloads when upgrading a running cluster into the mesh.
 # Namespace ambient labels must exist before the restarted pods are created.
 if [ "$istio_installed_now" = 1 ]; then
-  for deployment in probe catalog frontend keycloak search members circulation; do
+  for deployment in probe catalog frontend keycloak search members circulation fines; do
     if kubectl -n dev get deployment "$deployment" >/dev/null 2>&1; then
       kubectl -n dev rollout restart "deployment/$deployment" >/dev/null
       kubectl -n dev rollout status "deployment/$deployment" --timeout=300s

@@ -21,6 +21,7 @@
     <module>search</module>
     <module>members</module>
     <module>circulation</module>
+    <module>fines</module>
   </modules>
 
   <properties>

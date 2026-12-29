@@ -3,7 +3,7 @@ SHELL := bash
 WSL_DISTRO ?= Ubuntu
 WSL = MSYS_NO_PATHCONV=1 wsl.exe -d "$(WSL_DISTRO)" --cd "$(CURDIR)" --
 
-.PHONY: help doctor test-doctor test-platform check-distro up down smoke build deploy test-catalog test-e2e test-mesh
+.PHONY: help doctor test-doctor test-platform check-distro up down smoke build deploy test-catalog test-e2e test-mesh verify-events check-event-schema
 
 help:
 	@echo "Targets:"
@@ -18,6 +18,8 @@ help:
 	@echo "  test-catalog   Run catalog unit + Testcontainers integration tests in WSL"
 	@echo "  test-e2e       Run Playwright journeys against the deployed platform"
 	@echo "  test-mesh      Prove ambient STRICT mTLS: non-mesh denied, mesh allowed, identity/metrics"
+	@echo "  verify-events  Consume and decode published catalog.events records from Redpanda"
+	@echo "  check-event-schema  Prove the schema registry enforces BACKWARD compatibility"
 
 check-distro:
 	@case "$(WSL_DISTRO)" in *[!A-Za-z0-9._-]*) echo "invalid WSL_DISTRO: $(WSL_DISTRO)" >&2; exit 1;; esac
@@ -55,3 +57,9 @@ test-e2e:
 
 test-mesh: check-distro
 	@$(WSL) bash scripts/mesh-proof.sh
+
+verify-events: check-distro
+	@$(WSL) bash scripts/verify-catalog-event.sh
+
+check-event-schema: check-distro
+	@$(WSL) bash scripts/check-event-schema.sh

@@ -86,6 +86,10 @@ kubectl get --raw \
   | python3 scripts/jwks-public-key.py > "$KEYCLOAK_KEY_TMP"
 python3 scripts/render-kong-config.py platform/kong.yaml "$KEYCLOAK_KEY_TMP" > "$KONG_TMP"
 
+echo "deploy: applying Redpanda event backbone and schema registry"
+kubectl apply -f platform/redpanda.yaml
+kubectl -n redpanda rollout status statefulset/redpanda --timeout=240s
+
 kubectl apply -f services/catalog/k8s/catalog.yaml
 kubectl -n dev set image deployment/catalog catalog="${IMAGE_BASE}/catalog:${TAG}" >/dev/null
 kubectl apply -f frontend/k8s/frontend.yaml

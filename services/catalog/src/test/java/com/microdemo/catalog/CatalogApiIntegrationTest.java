@@ -1,22 +1,42 @@
 package com.microdemo.catalog;
 
+import com.microdemo.catalog.events.CatalogEventSchema;
+import com.microdemo.catalog.events.EventBackendException;
+import com.microdemo.catalog.events.SchemaRegistryClient;
+import com.microdemo.catalog.tools.CatalogEventVerifier;
 import com.nimbusds.jose.JWSAlgorithm;
 import com.nimbusds.jose.JWSHeader;
 import com.nimbusds.jose.crypto.RSASSASigner;
 import com.nimbusds.jwt.JWTClaimsSet;
 import com.nimbusds.jwt.SignedJWT;
 import com.sun.net.httpserver.HttpServer;
+import org.apache.avro.generic.GenericRecord;
+import org.apache.kafka.clients.consumer.ConsumerConfig;
+import org.apache.kafka.clients.consumer.ConsumerRecord;
+import org.apache.kafka.clients.consumer.ConsumerRecords;
+import org.apache.kafka.clients.consumer.KafkaConsumer;
+import org.apache.kafka.common.TopicPartition;
+import org.apache.kafka.common.serialization.ByteArrayDeserializer;
+import org.apache.kafka.common.serialization.StringDeserializer;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
+import org.testcontainers.redpanda.RedpandaContainer;
+import org.testcontainers.utility.DockerImageName;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.node.ArrayNode;
+import tools.jackson.databind.node.ObjectNode;
 
 import java.io.OutputStream;
 import java.math.BigInteger;
@@ -30,18 +50,25 @@ import java.security.KeyPair;
 import java.security.KeyPairGenerator;
 import java.security.interfaces.RSAPrivateKey;
 import java.security.interfaces.RSAPublicKey;
+import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Base64;
 import java.util.Date;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.function.Predicate;
+import java.util.function.Supplier;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @Testcontainers
+@DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 class CatalogApiIntegrationTest {
 
     private static final String CLEAN_CODE_ID = "11111111-1111-1111-1111-111111111111";
@@ -63,6 +90,11 @@ class CatalogApiIntegrationTest {
             .withUsername("catalog")
             .withPassword("catalog");
 
+    @Container
+    static final RedpandaContainer REDPANDA = new RedpandaContainer(
+            DockerImageName.parse("docker.io/redpandadata/redpanda:v25.3.18")
+                    .asCompatibleSubstituteFor("docker.redpanda.com/redpandadata/redpanda"));
+
     @DynamicPropertySource
     static void datasource(DynamicPropertyRegistry registry) {
         registry.add("spring.datasource.url", POSTGRES::getJdbcUrl);
@@ -70,13 +102,29 @@ class CatalogApiIntegrationTest {
         registry.add("spring.datasource.password", POSTGRES::getPassword);
         registry.add("spring.security.oauth2.resourceserver.jwt.jwk-set-uri",
                 () -> "http://127.0.0.1:" + JWKS_SERVER.getAddress().getPort() + "/certs");
+        registry.add("catalog.events.kafka-bootstrap-servers", CatalogApiIntegrationTest::bootstrapServers);
+        registry.add("catalog.events.schema-registry-url", REDPANDA::getSchemaRegistryAddress);
+        registry.add("catalog.outbox.poll-interval-ms", () -> "200");
     }
 
     @LocalServerPort
     int port;
 
+    @Autowired
+    JdbcClient jdbc;
+
+    @Autowired
+    CatalogEventSchema eventSchema;
+
+    @Value("${catalog.events.schema-registry-url}")
+    String schemaRegistryUrl;
+
     private final HttpClient http = HttpClient.newHttpClient();
     private final ObjectMapper json = new ObjectMapper();
+
+    private static String bootstrapServers() {
+        return REDPANDA.getBootstrapServers().replace("PLAINTEXT://", "");
+    }
 
     @AfterAll
     static void stopJwksServer() {
@@ -93,12 +141,18 @@ class CatalogApiIntegrationTest {
     }
 
     private HttpResponse<String> send(String method, String path, String body, String bearerToken) throws Exception {
+        return send(method, path, body, bearerToken, Map.of());
+    }
+
+    private HttpResponse<String> send(String method, String path, String body, String bearerToken,
+                                      Map<String, String> headers) throws Exception {
         HttpRequest.Builder builder = HttpRequest.newBuilder(uri(path))
                 .header("Content-Type", "application/json")
                 .method(method, HttpRequest.BodyPublishers.ofString(body));
         if (bearerToken != null) {
             builder.header("Authorization", "Bearer " + bearerToken);
         }
+        headers.forEach(builder::header);
         return http.send(builder.build(), HttpResponse.BodyHandlers.ofString());
     }
 
@@ -281,6 +335,176 @@ class CatalogApiIntegrationTest {
         assertThat(anonymousRead.statusCode()).isEqualTo(200);
     }
 
+
+    @Test
+    void catalogChangesPublishAvroEnvelopesThroughOutbox() throws Exception {
+        String isbn = isbn13(801);
+        String correlationId = "corr-" + UUID.randomUUID();
+        String traceparent = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01";
+        HttpResponse<String> created = send("POST", "/books", """
+                {"title":"Event Driven Catalog","author":"Frank","isbn":"%s","subject":"Events"}
+                """.formatted(isbn), LIBRARIAN_TOKEN,
+                Map.of("X-Correlation-ID", correlationId, "traceparent", traceparent));
+        assertThat(created.statusCode()).isEqualTo(201);
+        String bookId = parse(created).path("id").asText();
+
+        GenericRecord createdEvent = awaitEvent(bookId, "book.created", Duration.ofSeconds(20));
+        assertThat(text(createdEvent, "actor")).isEqualTo("librarian1");
+        assertThat(text(createdEvent, "correlationId")).isEqualTo(correlationId);
+        assertThat(text(createdEvent, "traceparent")).isEqualTo(traceparent);
+        assertThat(((Number) createdEvent.get("schemaVersion")).intValue()).isEqualTo(1);
+        assertThat(UUID.fromString(text(createdEvent, "eventId"))).isNotNull();
+        Instant occurredAt = Instant.parse(text(createdEvent, "occurredAt"));
+        assertThat(occurredAt).isBetween(Instant.now().minusSeconds(120), Instant.now().plusSeconds(5));
+        GenericRecord createdPayload = payload(createdEvent);
+        assertThat(text(createdPayload, "eventType")).isEqualTo("book.created");
+        assertThat(text(createdPayload, "bookId")).isEqualTo(bookId);
+        assertThat(text(createdPayload, "title")).isEqualTo("Event Driven Catalog");
+        assertThat(text(createdPayload, "author")).isEqualTo("Frank");
+        assertThat(text(createdPayload, "isbn")).isEqualTo(isbn);
+        assertThat(text(createdPayload, "subject")).isEqualTo("Events");
+        assertThat(createdPayload.get("copyId")).isNull();
+
+        HttpResponse<String> updated = send("PUT", "/books/" + bookId, """
+                {"title":"Event Driven Catalog 2","author":"Frank","isbn":"%s","subject":"Events"}
+                """.formatted(isbn), LIBRARIAN_TOKEN);
+        assertThat(updated.statusCode()).isEqualTo(200);
+        GenericRecord updatedEvent = awaitEvent(bookId, "book.updated", Duration.ofSeconds(10));
+        assertThat(text(updatedEvent, "actor")).isEqualTo("librarian1");
+        assertThat(UUID.fromString(text(updatedEvent, "correlationId"))).isNotNull();
+        assertThat(text(updatedEvent, "traceparent"))
+                .matches("00-[0-9a-f]{32}-[0-9a-f]{16}-01");
+        assertThat(text(payload(updatedEvent), "title")).isEqualTo("Event Driven Catalog 2");
+
+        String barcode = "EV-" + UUID.randomUUID();
+        HttpResponse<String> added = send("POST", "/books/" + bookId + "/copies",
+                "{\"barcode\":\"" + barcode + "\"}", LIBRARIAN_TOKEN);
+        assertThat(added.statusCode()).isEqualTo(201);
+        String copyId = parse(added).path("id").asText();
+        GenericRecord copyCreated = awaitEventForCopy(bookId, copyId, "copy.created", Duration.ofSeconds(10));
+        GenericRecord copyCreatedPayload = payload(copyCreated);
+        assertThat(text(copyCreatedPayload, "bookId")).isEqualTo(bookId);
+        assertThat(text(copyCreatedPayload, "copyId")).isEqualTo(copyId);
+        assertThat(text(copyCreatedPayload, "barcode")).isEqualTo(barcode);
+        assertThat(copyCreatedPayload.get("available")).isEqualTo(true);
+
+        HttpResponse<String> updatedCopy = send("PUT", "/books/" + bookId + "/copies/" + copyId,
+                "{\"barcode\":\"" + barcode + "\",\"available\":false}", ADMIN_TOKEN);
+        assertThat(updatedCopy.statusCode()).isEqualTo(200);
+        GenericRecord copyUpdated = awaitEventForCopy(bookId, copyId, "copy.updated", Duration.ofSeconds(10));
+        assertThat(text(copyUpdated, "actor")).isEqualTo("admin1");
+        assertThat(payload(copyUpdated).get("available")).isEqualTo(false);
+
+        awaitSchemaRegistry();
+        SchemaRegistryClient client = new SchemaRegistryClient(schemaRegistryUrl, json);
+        int registeredId = client.register("catalog.events-value", eventSchema.schemaJson());
+        assertThat(registeredId).isPositive();
+        assertThat(client.compatibility("catalog.events-value")).isEqualTo("BACKWARD");
+        assertThat(client.fetchSchema(registeredId).toString()).isEqualTo(eventSchema.schema().toString());
+    }
+
+    @Test
+    void rolledBackMutationLeavesNoOutboxRowOrEvent() throws Exception {
+        String copyId = "a1111111-1111-1111-1111-111111111112";
+        long outboxBefore = jdbc.sql("SELECT count(*) FROM outbox").query(Long.class).single();
+
+        HttpResponse<String> conflict = send("PUT",
+                "/books/" + CLEAN_CODE_ID + "/copies/" + copyId,
+                "{\"barcode\":\"CC-001\",\"available\":false}", LIBRARIAN_TOKEN);
+        assertThat(conflict.statusCode()).isEqualTo(409);
+
+        long outboxAfter = jdbc.sql("SELECT count(*) FROM outbox").query(Long.class).single();
+        assertThat(outboxAfter).isEqualTo(outboxBefore);
+        List<GenericRecord> events = collectEvents(record -> {
+            GenericRecord payload = payload(record);
+            return copyId.equals(text(payload, "copyId"))
+                    && "copy.updated".equals(text(payload, "eventType"));
+        }, Integer.MAX_VALUE, Duration.ofMillis(1500));
+        assertThat(events).isEmpty();
+
+        JsonNode detail = parse(get("/books/" + CLEAN_CODE_ID));
+        for (JsonNode copy : detail.path("copies")) {
+            if (copyId.equals(copy.path("id").asText())) {
+                assertThat(copy.path("barcode").asText()).isEqualTo("CC-002");
+                assertThat(copy.path("available").asBoolean()).isTrue();
+            }
+        }
+    }
+
+    @Test
+    void redeliveredOutboxRowIsRepublishedWithoutBreakingThePoller() throws Exception {
+        String isbn = isbn13(802);
+        HttpResponse<String> created = send("POST", "/books", """
+                {"title":"Redelivery Catalog","author":"Ada","isbn":"%s","subject":"Events"}
+                """.formatted(isbn), LIBRARIAN_TOKEN);
+        assertThat(created.statusCode()).isEqualTo(201);
+        String bookId = parse(created).path("id").asText();
+        GenericRecord first = awaitEvent(bookId, "book.created", Duration.ofSeconds(20));
+        UUID eventId = UUID.fromString(text(first, "eventId"));
+        awaitCondition(() -> jdbc.sql(
+                "SELECT count(*) FROM outbox WHERE id = :id AND published_at IS NOT NULL")
+                .param("id", eventId).query(Long.class).single() == 1, Duration.ofSeconds(5));
+
+        int reset = jdbc.sql("UPDATE outbox SET published_at = NULL WHERE id = :id")
+                .param("id", eventId).update();
+        assertThat(reset).isEqualTo(1);
+
+        List<GenericRecord> deliveries = collectEvents(
+                record -> eventId.toString().equals(text(record, "eventId")),
+                2, Duration.ofSeconds(10));
+        assertThat(deliveries).hasSize(2);
+        awaitCondition(() -> jdbc.sql("""
+                SELECT count(*) FROM outbox
+                WHERE id = :id AND published_at IS NOT NULL AND attempts >= 2
+                """).param("id", eventId).query(Long.class).single() == 1, Duration.ofSeconds(5));
+
+        HttpResponse<String> updated = send("PUT", "/books/" + bookId, """
+                {"title":"Redelivery Catalog 2","author":"Ada","isbn":"%s","subject":"Events"}
+                """.formatted(isbn), LIBRARIAN_TOKEN);
+        assertThat(updated.statusCode()).isEqualTo(200);
+        awaitEvent(bookId, "book.updated", Duration.ofSeconds(10));
+    }
+
+
+    @Test
+    void verificationConsumerDecodesPublishedEvents() throws Exception {
+        String isbn = isbn13(803);
+        HttpResponse<String> created = send("POST", "/books", """
+                {"title":"Verifier Catalog","author":"Grace","isbn":"%s","subject":"Events"}
+                """.formatted(isbn), LIBRARIAN_TOKEN);
+        assertThat(created.statusCode()).isEqualTo(201);
+        int printed = CatalogEventVerifier.run(new String[]{
+                "--bootstrap", bootstrapServers(),
+                "--schema-registry", schemaRegistryUrl,
+                "--topic", "catalog.events",
+                "--count", "1",
+                "--timeout-ms", "20000"
+        });
+        assertThat(printed).isEqualTo(1);
+    }
+
+    @Test
+    void schemaRegistryEnforcesBackwardCompatibility() throws Exception {
+        awaitSchemaRegistry();
+        SchemaRegistryClient client = new SchemaRegistryClient(schemaRegistryUrl, json);
+        int id = client.register("catalog.events-value", eventSchema.schemaJson());
+        assertThat(id).isPositive();
+        assertThat(client.compatibility("catalog.events-value")).isEqualTo("BACKWARD");
+        assertThat(client.isCompatible("catalog.events-value", eventSchema.schemaJson())).isTrue();
+
+        ObjectNode schemaNode = (ObjectNode) json.readTree(eventSchema.schemaJson());
+        ArrayNode fields = (ArrayNode) schemaNode.get("fields");
+        fields.add(json.createObjectNode().put("name", "breakingRequiredField").put("type", "string"));
+        String incompatible = json.writeValueAsString(schemaNode);
+
+        assertThat(client.isCompatible("catalog.events-value", incompatible)).isFalse();
+        SchemaRegistryClient rejecting = new SchemaRegistryClient(schemaRegistryUrl, json);
+        assertThatThrownBy(() -> rejecting.register("catalog.events-value", incompatible))
+                .isInstanceOf(EventBackendException.class)
+                .hasMessageContaining("rejected");
+        assertThat(client.fetchSchema(id).toString()).isEqualTo(eventSchema.schema().toString());
+    }
+
     @Test
     void openApiDocumentationIsPublishedAs31() throws Exception {
         HttpResponse<String> response = get("/v3/api-docs");
@@ -289,6 +513,105 @@ class CatalogApiIntegrationTest {
         JsonNode doc = parse(response);
         assertThat(doc.path("openapi").asText()).startsWith("3.1");
         assertThat(doc.path("paths").has("/books")).isTrue();
+    }
+
+
+    private GenericRecord awaitEvent(String bookId, String eventType, Duration timeout) throws Exception {
+        return awaitEvent(record -> {
+            GenericRecord payload = payload(record);
+            return bookId.equals(text(payload, "bookId"))
+                    && eventType.equals(text(payload, "eventType"));
+        }, timeout);
+    }
+
+    private GenericRecord awaitEventForCopy(String bookId, String copyId, String eventType,
+                                            Duration timeout) throws Exception {
+        return awaitEvent(record -> {
+            GenericRecord payload = payload(record);
+            return bookId.equals(text(payload, "bookId"))
+                    && copyId.equals(text(payload, "copyId"))
+                    && eventType.equals(text(payload, "eventType"));
+        }, timeout);
+    }
+
+    private GenericRecord awaitEvent(Predicate<GenericRecord> matcher, Duration timeout) throws Exception {
+        List<GenericRecord> found = collectEvents(matcher, 1, timeout);
+        if (found.isEmpty()) {
+            throw new AssertionError("Expected catalog event was not observed within " + timeout);
+        }
+        return found.get(0);
+    }
+
+    private List<GenericRecord> collectEvents(Predicate<GenericRecord> matcher, int expected,
+                                              Duration timeout) throws Exception {
+        Map<String, Object> properties = new LinkedHashMap<>();
+        properties.put(ConsumerConfig.BOOTSTRAP_SERVERS_CONFIG, bootstrapServers());
+        properties.put(ConsumerConfig.GROUP_ID_CONFIG, "catalog-test-" + UUID.randomUUID());
+        properties.put(ConsumerConfig.AUTO_OFFSET_RESET_CONFIG, "earliest");
+        properties.put(ConsumerConfig.ENABLE_AUTO_COMMIT_CONFIG, false);
+        properties.put(ConsumerConfig.KEY_DESERIALIZER_CLASS_CONFIG, StringDeserializer.class.getName());
+        properties.put(ConsumerConfig.VALUE_DESERIALIZER_CLASS_CONFIG, ByteArrayDeserializer.class.getName());
+        SchemaRegistryClient reader = new SchemaRegistryClient(schemaRegistryUrl, json);
+        List<GenericRecord> found = new ArrayList<>();
+        long deadline = System.currentTimeMillis() + timeout.toMillis();
+        try (KafkaConsumer<String, byte[]> consumer = new KafkaConsumer<>(properties)) {
+            List<TopicPartition> partitions = consumer.partitionsFor("catalog.events").stream()
+                    .map(info -> new TopicPartition(info.topic(), info.partition()))
+                    .toList();
+            consumer.assign(partitions);
+            consumer.seekToBeginning(partitions);
+            while (System.currentTimeMillis() < deadline && found.size() < expected) {
+                ConsumerRecords<String, byte[]> records = consumer.poll(Duration.ofMillis(200));
+                for (ConsumerRecord<String, byte[]> record : records) {
+                    GenericRecord decoded = eventSchema.decode(record.value(), reader::fetchSchema).record();
+                    if (matcher.test(decoded)) {
+                        found.add(decoded);
+                        if (found.size() >= expected) {
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        return found;
+    }
+
+    private void awaitSchemaRegistry() throws Exception {
+        long deadline = System.currentTimeMillis() + 15_000;
+        while (System.currentTimeMillis() < deadline) {
+            try {
+                HttpResponse<String> response = http.send(
+                        HttpRequest.newBuilder(URI.create(schemaRegistryUrl + "/subjects")).GET().build(),
+                        HttpResponse.BodyHandlers.ofString());
+                if (response.statusCode() == 200) {
+                    return;
+                }
+            } catch (Exception ignored) {
+                // Schema registry process is still starting inside Redpanda.
+            }
+            Thread.sleep(250);
+        }
+        throw new AssertionError("Schema registry not ready at " + schemaRegistryUrl);
+    }
+
+    private static void awaitCondition(Supplier<Boolean> condition, Duration timeout) throws InterruptedException {
+        long deadline = System.currentTimeMillis() + timeout.toMillis();
+        while (System.currentTimeMillis() < deadline) {
+            if (Boolean.TRUE.equals(condition.get())) {
+                return;
+            }
+            Thread.sleep(100);
+        }
+        throw new AssertionError("Condition not met within " + timeout);
+    }
+
+    private static GenericRecord payload(GenericRecord event) {
+        return (GenericRecord) event.get("payload");
+    }
+
+    private static String text(GenericRecord record, String field) {
+        Object value = record.get(field);
+        return value == null ? null : value.toString();
     }
 
     private JsonNode findBook(JsonNode books, String title) {
@@ -335,6 +658,7 @@ class CatalogApiIntegrationTest {
         return new JWTClaimsSet.Builder()
                 .issuer(TEST_ISSUER)
                 .subject(username)
+                .claim("preferred_username", username)
                 .issueTime(Date.from(now))
                 .expirationTime(Date.from(now.plusSeconds(300)));
     }

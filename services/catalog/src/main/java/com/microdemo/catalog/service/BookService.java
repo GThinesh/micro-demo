@@ -11,6 +11,7 @@ import com.microdemo.catalog.domain.Book;
 import com.microdemo.catalog.domain.BookDetails;
 import com.microdemo.catalog.domain.Copy;
 import com.microdemo.catalog.domain.Isbn;
+import com.microdemo.catalog.events.OutboxWriter;
 import com.microdemo.catalog.repository.BookRepository;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
@@ -25,12 +26,14 @@ import java.util.UUID;
 public class BookService {
 
     private final BookRepository books;
+    private final OutboxWriter outbox;
     private final Clock clock;
     private final int defaultCopies;
 
-    public BookService(BookRepository books, Clock clock,
+    public BookService(BookRepository books, OutboxWriter outbox, Clock clock,
                        @Value("${catalog.default-copies:3}") int defaultCopies) {
         this.books = books;
+        this.outbox = outbox;
         this.clock = clock;
         this.defaultCopies = defaultCopies;
     }
@@ -62,7 +65,9 @@ public class BookService {
         for (int number = 1; number <= defaultCopies; number++) {
             book.addCopy(details.isbn() + "-" + String.format("%02d", number));
         }
-        return BookDetailResponse.from(books.save(book));
+        Book saved = books.save(book);
+        outbox.recordBookEvent("book.created", saved);
+        return BookDetailResponse.from(saved);
     }
 
     @Transactional
@@ -71,6 +76,7 @@ public class BookService {
         BookDetails details = details(request);
         ensureIsbnAvailable(details.isbn(), id);
         book.update(details, clock.instant());
+        outbox.recordBookEvent("book.updated", book);
         return BookDetailResponse.from(book);
     }
 
@@ -79,6 +85,7 @@ public class BookService {
         Book book = findBook(bookId);
         Copy copy = book.addCopy(request.barcode().trim());
         books.save(book);
+        outbox.recordCopyEvent("copy.created", book, copy);
         return CopyResponse.from(copy);
     }
 
@@ -91,6 +98,7 @@ public class BookService {
                 .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND,
                         "Copy " + copyId + " not found on book " + bookId));
         copy.update(request.barcode().trim(), request.available());
+        outbox.recordCopyEvent("copy.updated", book, copy);
         return CopyResponse.from(copy);
     }
 

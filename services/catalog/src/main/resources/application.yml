@@ -26,6 +26,15 @@ spring:
 catalog:
   default-copies: 3
   issuer: ${CATALOG_ISSUER:http://localhost:8000/auth/realms/library}
+  events:
+    topic: ${CATALOG_EVENTS_TOPIC:catalog.events}
+    schema-subject: ${CATALOG_EVENTS_SUBJECT:catalog.events-value}
+    kafka-bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:redpanda.redpanda.svc.cluster.local:9092}
+    schema-registry-url: ${SCHEMA_REGISTRY_URL:http://redpanda.redpanda.svc.cluster.local:8081}
+  outbox:
+    enabled: ${CATALOG_OUTBOX_ENABLED:true}
+    poll-interval-ms: ${CATALOG_OUTBOX_POLL_INTERVAL_MS:1000}
+    batch-size: ${CATALOG_OUTBOX_BATCH_SIZE:20}
 
 springdoc:
   api-docs:

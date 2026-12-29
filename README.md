@@ -83,10 +83,12 @@ systemctl --user enable --now podman.socket
 
 ```bash
 make build          # package the catalog jar (Java 25) and build the SPA (pnpm)
-make deploy         # build images, push to the local registry, roll Postgres + catalog + frontend + Kong routes into dev
-make test-catalog   # unit + Testcontainers integration tests (run in WSL)
+make deploy         # build images, push to the local registry, roll Postgres + Redpanda + catalog + frontend + Kong routes into dev
+make test-catalog   # unit + Testcontainers integration tests (Postgres + Redpanda, run in WSL)
 make test-e2e       # Playwright journeys against the deployed platform
 make test-mesh      # prove ambient STRICT mTLS: non-mesh pod denied, mesh pod allowed, identity/metrics
+make verify-events  # consume and decode Avro catalog.events records from the in-cluster Redpanda
+make check-event-schema  # prove the schema registry rejects an incompatible Avro schema (BACKWARD)
 ```
 
 Host URLs through Kong:
@@ -147,6 +149,18 @@ kubectl -n dev port-forward deploy/waypoint 15020:15020   # /stats/prometheus (i
 kubectl -n istio-system port-forward ds/ztunnel 15020:15020  # /metrics (istio_tcp_connections_opened_total)
 ```
 
+## Event backbone: Redpanda, schema registry and transactional outbox
+
+`make deploy` applies [`platform/redpanda.yaml`](platform/redpanda.yaml): a single-node Redpanda `v25.3.18` StatefulSet in its own `redpanda` namespace with a 2 GiB persistent volume, pinned image `docker.io/redpandadata/redpanda:v25.3.18`, and memory capped (`--memory 384M --reserve-memory 0M`, container limit `512Mi`; measured working set ~86 MB). The same process runs Redpanda's built-in schema registry on port `8081` (`--schema-registry-addr`), alongside the Kafka API on `9092` and admin API on `9644`, exposed by the `redpanda` ClusterIP Service. The `redpanda` namespace is deliberately **not** enrolled in the ambient mesh: it is an internal data-plane dependency rather than a user-facing service, and keeping Kafka binary protocol traffic direct avoids waypoint L7 processing on the single-node demo cluster (Catalog in `dev` reaches it over cluster DNS; `dev`'s STRICT mTLS still covers inbound calls to Catalog and other dev services).
+
+The Avro contract is [`contracts/avro/catalog-event.avsc`](contracts/avro/catalog-event.avsc) (packaged into the Catalog jar as `avro/catalog-event.avsc`) and is registered under subject `catalog.events-value` with **BACKWARD** compatibility. Its envelope fields are `eventId`, `occurredAt` (ISO-8601), `actor`, `correlationId`, `traceparent`, `schemaVersion` (`1`); the nested `payload` record carries `eventType` (`book.created`, `book.updated`, `copy.created`, `copy.updated`) plus `bookId`, `copyId`, `title`, `author`, `isbn`, `subject`, `barcode`, `available`. When a token is present, `actor` is the JWT `preferred_username` fallback `sub` (else `system`); `correlationId` comes from `X-Correlation-ID` (else a UUID) and `traceparent` from the W3C header (else a generated root span).
+
+- **Transactional outbox:** Flyway migration `V3__create_outbox.sql` creates `outbox`. `BookService` writes an outbox row in the same `@Transactional` method as each Book/Copy create/update via `OutboxWriter`; a rolled-back transaction leaves neither the change nor an outbox row/event. (Live check: a duplicate-barcode copy update returns 409 and the outbox row count stays unchanged.)
+- **Poller:** `OutboxPoller` runs on a fixed delay (default 1000 ms, batch 20), encodes each row as schema-registry-framed Avro (magic byte `0` + 4-byte schema id + Avro binary), publishes to `catalog.events` keyed by aggregate id with an idempotent `acks=all` producer, then sets `published_at`. Publish failures leave `published_at` null, record `attempts`/`last_error`, and retry on the next tick; re-delivering an outbox row republishes the same `eventId` (at-least-once, harmless to the poller) and is marked published again.
+- **Observe events:** `make verify-events` runs the small `CatalogEventVerifier` CLI inside the Catalog pod (using the Boot jar's embedded dependencies), consumes `catalog.events` from the beginning, decodes the Avro value through the schema registry and prints each event as JSON (`EVENT_COUNT`/`EVENT_TIMEOUT_MS` override defaults). Create/update a book through Kong and run it.
+- **Schema compatibility:** `make check-event-schema` sets `catalog.events-value` to `BACKWARD`, registers the committed schema, confirms it is compatible, then posts an incompatible schema (adds a required field with no default) and asserts the registry reports `is_compatible=false` and rejects registration with HTTP 409. CI enforces the same check automatically inside `mvn package`: `CatalogApiIntegrationTest.schemaRegistryEnforcesBackwardCompatibility` runs against the Testcontainers Redpanda schema registry, so no CI workflow change is needed.
+- **Tests:** Catalog integration tests start **PostgreSQL** and **Redpanda** with Testcontainers (`testcontainers-postgresql` and `testcontainers-redpanda` 2.0.5, pinned Redpanda `v25.3.18`) and cover the Avro envelope for all four event types, actor/correlation/trace propagation, rollback leaving no outbox row or event, outbox redelivery, schema-registry BACKWARD rejection, and the verification CLI.
+
 ### Platform resource footprint
 
 Core platform budget from ticket 02 is **1.5 GB** of container memory (measured with `podman stats --no-stream` on Windows 11 / WSL Ubuntu on a single-node kind cluster running Kong and the probe workload, before application services were added: control-plane ~985 MB + registry ~17 MB = ~1.0 GB).
@@ -163,15 +177,15 @@ Istio ambient mesh footprint measured on the live cluster with `crictl stats` in
 
 Budget: core platform **1.5 GB** + mesh **0.25 GB** = **1.75 GB combined** for platform + mesh. Measured mesh working set (~136 MB) stays inside the 0.25 GB mesh budget.
 
-Current full demo stack measured with `podman stats --no-stream` (Kong, probe, Keycloak, Postgres, catalog, frontend, waypoint, plus Istio control plane):
+Current full demo stack measured with `podman stats --no-stream` (Kong, probe, Keycloak, Postgres, Redpanda, catalog, frontend, waypoint, plus Istio control plane):
 
 | Container | Memory |
 |---|---|
-| micro-demo-control-plane | ~3.6 GB |
-| kind-registry | ~74 MB |
-| WSL used (`free -h`) | ~3.5 GiB |
+| micro-demo-control-plane | ~3.75 GB |
+| kind-registry | ~80 MB |
+| WSL used (`free -h`) | ~3.6 GiB |
 
-The kind node container includes all application pods and container-image page cache; before mesh installation the same stack measured ~2.9 GB. The full stack remains well inside the 10 GB WSL memory limit.
+Inside the kind node (`crictl stats`), Redpanda's container working set is ~86 MB against its 512 MiB limit (`--memory 384M`). The kind node container includes all application pods and container-image page cache; before mesh installation the same stack measured ~2.9 GB. The full stack remains well inside the 10 GB WSL memory limit.
 
 ## Repository layout
 

@@ -123,6 +123,7 @@ if [ "$istio_installed_now" = 1 ]; then
   fi
 fi
 
+kubectl apply -f platform/redpanda.yaml
 kubectl apply -f platform/probe.yaml
 kubectl apply -f platform/kong.yaml
 
@@ -133,6 +134,7 @@ for _ in $(seq 1 60); do
   sleep 1
 done
 kubectl -n dev rollout status deployment/waypoint --timeout=180s
+kubectl -n redpanda rollout status statefulset/redpanda --timeout=240s
 kubectl -n dev rollout status deployment/probe --timeout=180s
 kubectl -n kong rollout status deployment/kong --timeout=180s
 echo "platform-up: platform ready"

@@ -133,3 +133,43 @@ test('catalog writes require a valid token at the gateway', async ({ request }) 
   });
   expect(forged.status()).toBe(401);
 });
+
+test('partner catalog route requires a valid API key and serves reads without a user JWT', async ({ request }) => {
+  const partnerKey = process.env.PARTNER_API_KEY;
+  expect(partnerKey, 'PARTNER_API_KEY must be set (use make test-e2e)').toBeTruthy();
+
+  const missing = await request.get('/partner/catalog/books');
+  expect(missing.status()).toBe(401);
+
+  const invalid = await request.get('/partner/catalog/books', {
+    headers: { 'X-API-Key': 'not-a-valid-partner-key' },
+  });
+  expect(invalid.status()).toBe(401);
+
+  const valid = await request.get('/partner/catalog/books', {
+    headers: { 'X-API-Key': partnerKey! },
+  });
+  expect(valid.status()).toBe(200);
+  const books = (await valid.json()) as Array<{ title: string; isbn: string }>;
+  expect(Array.isArray(books)).toBe(true);
+  expect(books.some((book) => book.title === 'Clean Code')).toBe(true);
+  expect(books.every((book) => typeof book.isbn === 'string')).toBe(true);
+});
+
+test('public catalog API is rate limited through Kong and recovers after the window', async ({ request }) => {
+  // Separate this burst from any per-second window consumed by earlier journeys.
+  await new Promise((resolve) => setTimeout(resolve, 1100));
+  const before = await request.get('/api/catalog/books');
+  expect(before.status()).toBe(200);
+
+  const burst = await Promise.all(
+    Array.from({ length: 60 }, () => request.get('/api/catalog/books')),
+  );
+  const statuses = burst.map((response) => response.status());
+  expect(statuses.filter((status) => status === 200).length).toBeGreaterThan(0);
+  expect(statuses.filter((status) => status === 429).length).toBeGreaterThan(0);
+
+  await new Promise((resolve) => setTimeout(resolve, 1200));
+  const after = await request.get('/api/catalog/books');
+  expect(after.status()).toBe(200);
+});

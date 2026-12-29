@@ -56,6 +56,17 @@ data:
             paths:
               - /
             strip_path: false
+      - name: catalog-partner
+        url: http://catalog.dev.svc.cluster.local:8080/api/catalog
+        routes:
+          - name: partner-catalog-read
+            paths:
+              - /partner/catalog
+            methods:
+              - GET
+              - HEAD
+              - OPTIONS
+            strip_path: true
     consumers:
       - username: keycloak-library
         jwt_secrets:
@@ -71,6 +82,9 @@ data:
               Zs4EdTar+SnZMuBobEgn0mv/7jhRdd27/3NZ1XRvPzoq3pFKzpzl5l2x3jWYzUpl
               JQIDAQAB
               -----END PUBLIC KEY-----
+      - username: partner-catalog
+        keyauth_credentials:
+          - key: "dev-partner-key-placeholder"
     plugins:
       - name: jwt
         route: catalog-api-write
@@ -80,6 +94,43 @@ data:
             - exp
           header_names:
             - authorization
+      - name: rate-limiting
+        route: catalog-api-read
+        config:
+          policy: local
+          limit_by: ip
+          second: 10
+          minute: 600
+      - name: rate-limiting
+        route: catalog-api-write
+        config:
+          policy: local
+          limit_by: ip
+          second: 10
+          minute: 600
+      - name: rate-limiting
+        route: probe
+        config:
+          policy: local
+          limit_by: ip
+          second: 20
+          minute: 600
+      - name: key-auth
+        route: partner-catalog-read
+        config:
+          key_names:
+            - X-API-Key
+            - apikey
+          key_in_header: true
+          key_in_query: false
+          hide_credentials: true
+      - name: rate-limiting
+        route: partner-catalog-read
+        config:
+          policy: local
+          limit_by: credential
+          second: 20
+          minute: 600
 ---
 apiVersion: apps/v1
 kind: Deployment

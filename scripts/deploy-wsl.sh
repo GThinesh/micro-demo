@@ -58,6 +58,8 @@ ensure_secret catalog-db \
 ensure_secret keycloak-db \
   --from-literal=DB_USERNAME=keycloak \
   --from-literal=DB_PASSWORD="$(random_password)"
+ensure_secret partner-api \
+  --from-literal=API_KEY="$(random_password)"
 
 echo "deploy: building and pushing images (tag ${TAG})"
 podman build -q -t "${IMAGE_BASE}/catalog:${TAG}" -f services/catalog/Dockerfile services/catalog
@@ -80,11 +82,12 @@ KONG_TMP="$(mktemp)"
 KEYCLOAK_KEY_TMP="$(mktemp)"
 trap 'rm -f "$KONG_TMP" "$KEYCLOAK_KEY_TMP"' EXIT
 
-echo "deploy: rendering Kong declarative config from Keycloak realm JWKS"
+echo "deploy: rendering Kong declarative config from Keycloak realm JWKS and partner API key"
 kubectl get --raw \
   "/api/v1/namespaces/dev/services/http:keycloak:8080/proxy/auth/realms/library/protocol/openid-connect/certs" \
   | python3 scripts/jwks-public-key.py > "$KEYCLOAK_KEY_TMP"
-python3 scripts/render-kong-config.py platform/kong.yaml "$KEYCLOAK_KEY_TMP" > "$KONG_TMP"
+PARTNER_API_KEY="$(kubectl -n dev get secret partner-api -o jsonpath='{.data.API_KEY}' | base64 -d)"
+python3 scripts/render-kong-config.py platform/kong.yaml "$KEYCLOAK_KEY_TMP" "$PARTNER_API_KEY" > "$KONG_TMP"
 
 echo "deploy: applying Redpanda event backbone and schema registry"
 kubectl apply -f platform/redpanda.yaml

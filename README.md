@@ -100,6 +100,7 @@ Host URLs through Kong:
 | `http://localhost:8000/api/catalog/v3/api-docs` | OpenAPI 3.1 document |
 | `http://localhost:8000/api/catalog/swagger-ui/index.html` | Swagger UI |
 | `http://localhost:8000/api/catalog/actuator/health/readiness` | Readiness probe |
+| `http://localhost:8000/partner/catalog/books` | Partner catalog API (API key required, no user JWT; see [Gateway traffic policies](#gateway-traffic-policies-rate-limiting--partner-api-keys)) |
 | `http://localhost:8000/auth/realms/library/.well-known/openid-configuration` | Keycloak OIDC discovery for the `library` realm |
 
 The Catalog service owns books and copies in the `catalog` database on the in-cluster PostgreSQL StatefulSet; Flyway migrations create the schema and seed four sample books with copies. New books get 3 default copies (`catalog.default-copies`), and ISBNs are checksum-validated (ISBN-10 or ISBN-13). `make test-catalog` enforces JaCoCo line coverage of at least 80%. Dev database credentials are generated on first deploy and stored as Kubernetes Secrets, never committed; later tickets replace them with Vault-issued dynamic credentials and SOPS-encrypted bootstrap secrets.
@@ -122,6 +123,29 @@ Keycloak is proxied through Kong under `/auth` (`KC_HTTP_RELATIVE_PATH=/auth`, `
 - **Tests:** Catalog integration tests sign their own RS256 JWTs with an ephemeral test key and serve a local JWKS via the JDK HTTP server, so the real Spring Security filter chain, `NimbusJwtDecoder`, role checks and 401/403 paths are exercised without Keycloak. Playwright covers anonymous browse, member login/logout, librarian book creation through the form, and an API-create journey authenticated with a librarian token from the Keycloak token endpoint.
 
 To re-import an edited realm file, reset the `keycloak` database (or delete the `library` realm) and rerun `make deploy`; repeat deploys otherwise leave existing realm data, keys and sessions intact.
+
+## Gateway traffic policies: rate limiting & partner API keys
+
+Kong's OSS bundled plugins are configured declaratively in [`platform/kong.yaml`](platform/kong.yaml):
+
+- **Rate limiting (`rate-limiting`, local policy, per-client IP):** the public catalog API read route (`catalog-api-read`) and the JWT-protected write route (`catalog-api-write`) allow 10 requests/second and 600 requests/minute per client IP; the `/probe` route allows 20/second and 600/minute so smoke checks are never throttled. Exceeding a window returns `429 Too Many Requests` with `Retry-After`, `RateLimit-*` and `X-RateLimit-*` headers; the per-second window resets within a second while the minute budget remains available for normal traffic. `policy: local` is sufficient for the single DB-less Kong replica. `/auth` and SPA static assets are deliberately **not** rate-limited because an OIDC login redirect loads multiple Keycloak assets and the SPA loads its bundle, so throttling them would risk breaking sign-in; `/probe` remains included with a generous limit.
+- **Partner API (`key-auth`):** a separate `catalog-partner` service/route exposes catalog reads at `/partner/catalog/books` (`GET`/`HEAD`/`OPTIONS` only; the `/partner/catalog` prefix is stripped and the service path `/api/catalog` is prepended). The `key-auth` plugin requires an API key in the `X-API-Key` (or `apikey`) header; missing or invalid keys return `401`, and a valid key identifies consumer `partner-catalog`, which also has its own rate limit (20/second, 600/minute per credential). The route forwards to the catalog's public read API, so no user JWT is required.
+- **Partner key provisioning:** `make deploy` generates a random partner API key on first deploy into the Kubernetes Secret `dev/partner-api` (key `API_KEY`) and passes it to `scripts/render-kong-config.py`, which replaces the `dev-partner-key-placeholder` value in `platform/kong.yaml` alongside the Keycloak RSA public key. The placeholder lets `make up` apply a valid static config before Keycloak is deployed; it is a clearly-labelled dev-only placeholder and is never used after `make deploy`. Read the live key with:
+
+  ```bash
+  MSYS_NO_PATHCONV=1 wsl.exe -d Ubuntu -- bash -lc \
+    'export PATH="$HOME/.local/bin:$PATH"; kubectl -n dev get secret partner-api -o jsonpath="{.data.API_KEY}"' | base64 -d
+  ```
+
+  Manual checks through Kong (`KEY` is the value above):
+
+  ```bash
+  curl -i http://localhost:8000/partner/catalog/books                       # 401 no key
+  curl -i -H 'X-API-Key: wrong' http://localhost:8000/partner/catalog/books # 401 invalid key
+  curl -i -H "X-API-Key: $KEY" http://localhost:8000/partner/catalog/books  # 200 catalog JSON, no JWT
+  ```
+
+- **Tests:** `make test-e2e` (`scripts/e2e.sh`) reads the partner key from the `dev/partner-api` Secret (or `PARTNER_API_KEY` if set) and exports it to Playwright. The e2e suite covers missing/invalid key `401`, valid key `200` catalog JSON without a user JWT, and a 60-request burst through Kong that produces `429` responses while within-limit requests pass; it then waits for the per-second window and confirms normal traffic returns `200`. The burst is the last journey and the 600/minute budget keeps repeated e2e runs from poisoning subsequent tests.
 
 ## Service mesh: Istio ambient and STRICT mTLS
 

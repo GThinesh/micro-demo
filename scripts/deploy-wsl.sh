@@ -24,6 +24,10 @@ if [ ! -f services/members/target/members.jar ]; then
   echo "deploy: services/members/target/members.jar missing; run make build first" >&2
   exit 1
 fi
+if [ ! -f services/circulation/target/circulation.jar ]; then
+  echo "deploy: services/circulation/target/circulation.jar missing; run make build first" >&2
+  exit 1
+fi
 if [ ! -f frontend/dist/index.html ]; then
   echo "deploy: frontend/dist/index.html missing; run make build first" >&2
   exit 1
@@ -87,6 +91,20 @@ ensure_members_database() {
   fi
 }
 
+ensure_circulation_database() {
+  local password
+  password="$(kubectl -n dev get secret circulation-db -o jsonpath='{.data.DB_PASSWORD}' | base64 -d)"
+  kubectl -n dev exec statefulset/postgres -- psql -U postgres -v ON_ERROR_STOP=1 \
+    -c "DO \$\$ BEGIN IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'circulation') THEN CREATE ROLE circulation LOGIN; END IF; END \$\$;" >/dev/null
+  kubectl -n dev exec statefulset/postgres -- psql -U postgres -v ON_ERROR_STOP=1 \
+    -c "ALTER ROLE circulation WITH LOGIN PASSWORD '${password}';" >/dev/null
+  if ! kubectl -n dev exec statefulset/postgres -- psql -U postgres -tAc \
+      "SELECT 1 FROM pg_database WHERE datname = 'circulation'" | grep -q 1; then
+    kubectl -n dev exec statefulset/postgres -- psql -U postgres -v ON_ERROR_STOP=1 \
+      -c "CREATE DATABASE circulation OWNER circulation;" >/dev/null
+  fi
+}
+
 ensure_secret postgres-admin --from-literal=POSTGRES_PASSWORD="$(random_password)"
 ensure_secret catalog-db \
   --from-literal=DB_USERNAME=catalog \
@@ -99,6 +117,9 @@ ensure_secret search-db \
   --from-literal=DB_PASSWORD="$(random_password)"
 ensure_secret members-db \
   --from-literal=DB_USERNAME=members \
+  --from-literal=DB_PASSWORD="$(random_password)"
+ensure_secret circulation-db \
+  --from-literal=DB_USERNAME=circulation \
   --from-literal=DB_PASSWORD="$(random_password)"
 ensure_secret vault-dev-root-token \
   --from-literal=VAULT_DEV_ROOT_TOKEN_ID="$(random_password)"
@@ -117,6 +138,8 @@ podman build -q -t "${IMAGE_BASE}/search:${TAG}" -f services/search/Dockerfile s
 podman push -q --tls-verify=false "${IMAGE_BASE}/search:${TAG}"
 podman build -q -t "${IMAGE_BASE}/members:${TAG}" -f services/members/Dockerfile services/members
 podman push -q --tls-verify=false "${IMAGE_BASE}/members:${TAG}"
+podman build -q -t "${IMAGE_BASE}/circulation:${TAG}" -f services/circulation/Dockerfile services/circulation
+podman push -q --tls-verify=false "${IMAGE_BASE}/circulation:${TAG}"
 podman build -q -t "${IMAGE_BASE}/frontend:${TAG}" -f frontend/Dockerfile frontend
 podman push -q --tls-verify=false "${IMAGE_BASE}/frontend:${TAG}"
 
@@ -125,6 +148,7 @@ kubectl -n dev rollout status statefulset/postgres --timeout=180s
 ensure_keycloak_database
 ensure_search_database
 ensure_members_database
+ensure_circulation_database
 
 echo "deploy: applying Keycloak realm and deployment"
 kubectl -n dev create configmap keycloak-realm \
@@ -171,6 +195,8 @@ kubectl apply -f services/search/k8s/search.yaml
 kubectl -n dev set image deployment/search search="${IMAGE_BASE}/search:${TAG}" >/dev/null
 kubectl apply -f services/members/k8s/members.yaml
 kubectl -n dev set image deployment/members members="${IMAGE_BASE}/members:${TAG}" >/dev/null
+kubectl apply -f services/circulation/k8s/circulation.yaml
+kubectl -n dev set image deployment/circulation circulation="${IMAGE_BASE}/circulation:${TAG}" >/dev/null
 kubectl apply -f frontend/k8s/frontend.yaml
 kubectl -n dev set image deployment/frontend frontend="${IMAGE_BASE}/frontend:${TAG}" >/dev/null
 
@@ -180,6 +206,7 @@ kubectl -n kong rollout restart deployment/kong >/dev/null
 kubectl -n dev rollout status deployment/catalog --timeout=240s
 kubectl -n dev rollout status deployment/search --timeout=240s
 kubectl -n dev rollout status deployment/members --timeout=240s
+kubectl -n dev rollout status deployment/circulation --timeout=240s
 kubectl -n dev rollout status deployment/frontend --timeout=120s
 kubectl -n kong rollout status deployment/kong --timeout=120s
-echo "deploy: catalog + search + members slice is live behind Kong on http://localhost:${KONG_HOST_PORT}"
+echo "deploy: catalog + search + members + circulation slice is live behind Kong on http://localhost:${KONG_HOST_PORT}"

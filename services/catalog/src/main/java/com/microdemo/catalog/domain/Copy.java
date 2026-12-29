@@ -42,6 +42,10 @@ public class Copy {
         this.available = available;
     }
 
+    public void setAvailable(boolean available) {
+        this.available = available;
+    }
+
     public UUID getId() {
         return id;
     }

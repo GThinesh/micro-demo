@@ -43,3 +43,31 @@ export interface Member {
   createdAt: string;
   updatedAt: string;
 }
+
+export type LoanStatus = 'ACTIVE' | 'RETURNED';
+
+export type BorrowSagaState =
+  | 'STARTED'
+  | 'MEMBER_VERIFIED'
+  | 'COPIES_RESERVED'
+  | 'LOAN_CREATED'
+  | 'COMPLETED'
+  | 'FAILED'
+  | 'COMPENSATING'
+  | 'COMPENSATED';
+
+export interface Loan {
+  id: string;
+  memberId: string;
+  memberUsername: string;
+  bookId: string;
+  bookTitle: string | null;
+  bookAuthor: string | null;
+  copyId: string;
+  borrowedAt: string;
+  dueAt: string;
+  returnedAt: string | null;
+  status: LoanStatus;
+  sagaId: string;
+  sagaState: BorrowSagaState | null;
+}

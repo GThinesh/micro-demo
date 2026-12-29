@@ -1,0 +1,40 @@
+syntax = "proto3";
+
+package catalog.v1;
+
+option java_package = "com.microdemo.catalog.grpc";
+option java_outer_classname = "CatalogProto";
+option java_multiple_files = true;
+
+// CatalogInventory is the inventory half of the Catalog service used by
+// Circulation's borrow saga. It reserves and releases physical copies with
+// atomic, per-book locking semantics.
+service CatalogInventory {
+  // Atomically marks up to count available copies of book_id as unavailable
+  // and returns their ids. Returns FAILED_PRECONDITION when fewer than count
+  // copies are available and NOT_FOUND when the book does not exist.
+  rpc ReserveCopies (ReserveCopiesRequest) returns (ReserveCopiesResponse);
+
+  // Marks the given copies of book_id as available again. Idempotent: copies
+  // that are already available or not part of the book are ignored and the
+  // response reports how many copies actually changed state.
+  rpc ReleaseCopies (ReleaseCopiesRequest) returns (ReleaseCopiesResponse);
+}
+
+message ReserveCopiesRequest {
+  string book_id = 1;
+  int32 count = 2;
+}
+
+message ReserveCopiesResponse {
+  repeated string copy_ids = 1;
+}
+
+message ReleaseCopiesRequest {
+  string book_id = 1;
+  repeated string copy_ids = 2;
+}
+
+message ReleaseCopiesResponse {
+  int32 released = 1;
+}

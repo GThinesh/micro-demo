@@ -35,6 +35,8 @@ spring:
 
 catalog:
   default-copies: 3
+  grpc:
+    port: ${CATALOG_GRPC_PORT:9090}
   issuer: ${CATALOG_ISSUER:http://localhost:8000/auth/realms/library}
   cache:
     ttl-seconds: ${CATALOG_CACHE_TTL_SECONDS:60}

@@ -3,7 +3,7 @@ SHELL := bash
 WSL_DISTRO ?= Ubuntu
 WSL = MSYS_NO_PATHCONV=1 wsl.exe -d "$(WSL_DISTRO)" --cd "$(CURDIR)" --
 
-.PHONY: help doctor test-doctor test-platform check-distro up down smoke build deploy test-catalog test-search test-members test-services test-e2e test-mesh verify-events verify-member-events check-event-schema seed-vault test-vault-pii
+.PHONY: help doctor test-doctor test-platform check-distro up down smoke build deploy test-catalog test-search test-members test-circulation test-services test-e2e test-mesh verify-events verify-member-events verify-circulation-events check-event-schema seed-vault test-vault-pii
 
 help:
 	@echo "Targets:"
@@ -18,11 +18,13 @@ help:
 	@echo "  test-catalog   Run catalog unit + Testcontainers integration tests in WSL (Postgres, Redpanda, Redis)"
 	@echo "  test-search    Run search unit + Testcontainers integration tests in WSL (Postgres, Redpanda, Meilisearch)"
 	@echo "  test-members   Run members unit + Testcontainers integration tests in WSL (Postgres, Redpanda, Vault)"
-	@echo "  test-services  Run catalog, search and members service test suites in WSL"
+	@echo "  test-circulation  Run circulation unit + Testcontainers integration tests in WSL (Postgres, Redpanda, fake gRPC/HTTP stubs)"
+	@echo "  test-services  Run catalog, search, members and circulation service test suites in WSL"
 	@echo "  test-e2e       Run Playwright journeys against the deployed platform"
 	@echo "  test-mesh      Prove ambient STRICT mTLS: non-mesh denied, mesh allowed, identity/metrics"
 	@echo "  verify-events  Consume and decode published catalog.events records from Redpanda"
 	@echo "  verify-member-events  Consume and decode published members.events records from Redpanda"
+	@echo "  verify-circulation-events  Consume and decode published circulation.events records from Redpanda"
 	@echo "  check-event-schema  Prove the schema registry enforces BACKWARD compatibility"
 
 check-distro:
@@ -62,7 +64,10 @@ test-search: check-distro
 test-members: check-distro
 	@$(WSL) bash scripts/test-members.sh
 
-test-services: test-catalog test-search test-members
+test-circulation: check-distro
+	@$(WSL) bash scripts/test-circulation.sh
+
+test-services: test-catalog test-search test-members test-circulation
 
 test-e2e:
 	@bash scripts/e2e.sh
@@ -75,6 +80,9 @@ verify-events: check-distro
 
 verify-member-events: check-distro
 	@$(WSL) bash scripts/verify-member-event.sh
+
+verify-circulation-events: check-distro
+	@$(WSL) bash scripts/verify-circulation-event.sh
 
 check-event-schema: check-distro
 	@$(WSL) bash scripts/check-event-schema.sh

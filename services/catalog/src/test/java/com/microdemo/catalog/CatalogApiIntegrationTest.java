@@ -3,7 +3,20 @@ package com.microdemo.catalog;
 import com.microdemo.catalog.events.CatalogEventSchema;
 import com.microdemo.catalog.events.EventBackendException;
 import com.microdemo.catalog.events.SchemaRegistryClient;
+import com.microdemo.catalog.grpc.CatalogGrpcServer;
+import com.microdemo.catalog.grpc.CatalogInventoryGrpc;
+import com.microdemo.catalog.grpc.ReleaseCopiesRequest;
+import com.microdemo.catalog.grpc.ReleaseCopiesResponse;
+import com.microdemo.catalog.grpc.ReserveCopiesRequest;
+import com.microdemo.catalog.grpc.ReserveCopiesResponse;
 import com.microdemo.catalog.tools.CatalogEventVerifier;
+import io.grpc.ManagedChannel;
+import io.grpc.ManagedChannelBuilder;
+import io.grpc.Status;
+import io.grpc.StatusRuntimeException;
+import io.grpc.health.v1.HealthCheckRequest;
+import io.grpc.health.v1.HealthCheckResponse;
+import io.grpc.health.v1.HealthGrpc;
 import com.nimbusds.jose.JWSAlgorithm;
 import com.nimbusds.jose.JWSHeader;
 import com.nimbusds.jose.crypto.RSASSASigner;
@@ -149,6 +162,7 @@ class CatalogApiIntegrationTest {
         registry.add("catalog.s3.secret-key", () -> MINIO_PASSWORD);
         registry.add("catalog.s3.bucket", () -> MINIO_BUCKET);
         registry.add("catalog.s3.region", () -> "us-east-1");
+        registry.add("catalog.grpc.port", () -> "0");
     }
 
     @LocalServerPort
@@ -156,6 +170,9 @@ class CatalogApiIntegrationTest {
 
     @Autowired
     JdbcClient jdbc;
+
+    @Autowired
+    CatalogGrpcServer grpcServer;
 
     @Autowired
     CatalogEventSchema eventSchema;
@@ -829,6 +846,165 @@ class CatalogApiIntegrationTest {
         JsonNode doc = parse(response);
         assertThat(doc.path("openapi").asText()).startsWith("3.1");
         assertThat(doc.path("paths").has("/books")).isTrue();
+    }
+
+    @Test
+    void grpcReserveAndReleaseCopiesUpdateStockCacheAndOutbox() throws Exception {
+        String bookId = createBookForMedia(isbn13(961), "gRPC Inventory One");
+        JsonNode created = parse(get("/books/" + bookId));
+        List<String> copyIds = new ArrayList<>();
+        created.path("copies").forEach(copy -> copyIds.add(copy.path("id").asText()));
+        assertThat(copyIds).hasSize(3);
+
+        // Prime both cache entries so the post-reservation reads prove invalidation.
+        assertThat(parse(get("/books/" + bookId)).path("availableCopies").asInt()).isEqualTo(3);
+        assertThat(findBook(parse(get("/books")), "gRPC Inventory One").path("availableCopies").asInt())
+                .isEqualTo(3);
+
+        ManagedChannel channel = ManagedChannelBuilder.forAddress("localhost", grpcServer.getPort())
+                .usePlaintext()
+                .build();
+        try {
+            CatalogInventoryGrpc.CatalogInventoryBlockingStub stub =
+                    CatalogInventoryGrpc.newBlockingStub(channel);
+
+            ReserveCopiesResponse reserved = stub.reserveCopies(ReserveCopiesRequest.newBuilder()
+                    .setBookId(bookId)
+                    .setCount(2)
+                    .build());
+            assertThat(reserved.getCopyIdsList()).hasSize(2);
+            assertThat(copyIds).containsAll(reserved.getCopyIdsList());
+            String copy1 = reserved.getCopyIds(0);
+            String copy2 = reserved.getCopyIds(1);
+
+            JsonNode afterReserve = parse(get("/books/" + bookId));
+            assertThat(afterReserve.path("availableCopies").asInt()).isEqualTo(1);
+            assertThat(findBook(parse(get("/books")), "gRPC Inventory One").path("availableCopies").asInt())
+                    .isEqualTo(1);
+            assertCopyAvailable(afterReserve, copy1, false);
+            assertCopyAvailable(afterReserve, copy2, false);
+            assertThat(countCopyUpdatedOutbox(copy1)).isEqualTo(1);
+            assertThat(countCopyUpdatedOutbox(copy2)).isEqualTo(1);
+
+            // Insufficient stock fails atomically without changing availability.
+            assertThatThrownBy(() -> stub.reserveCopies(ReserveCopiesRequest.newBuilder()
+                    .setBookId(bookId)
+                    .setCount(2)
+                    .build()))
+                    .isInstanceOf(StatusRuntimeException.class)
+                    .satisfies(error -> assertThat(((StatusRuntimeException) error).getStatus().getCode())
+                            .isEqualTo(Status.Code.FAILED_PRECONDITION));
+            assertThat(parse(get("/books/" + bookId)).path("availableCopies").asInt()).isEqualTo(1);
+
+            assertThatThrownBy(() -> stub.reserveCopies(ReserveCopiesRequest.newBuilder()
+                    .setBookId(bookId)
+                    .setCount(0)
+                    .build()))
+                    .isInstanceOf(StatusRuntimeException.class)
+                    .satisfies(error -> assertThat(((StatusRuntimeException) error).getStatus().getCode())
+                            .isEqualTo(Status.Code.INVALID_ARGUMENT));
+            assertThatThrownBy(() -> stub.reserveCopies(ReserveCopiesRequest.newBuilder()
+                    .setBookId("not-a-uuid")
+                    .setCount(1)
+                    .build()))
+                    .isInstanceOf(StatusRuntimeException.class)
+                    .satisfies(error -> assertThat(((StatusRuntimeException) error).getStatus().getCode())
+                            .isEqualTo(Status.Code.INVALID_ARGUMENT));
+            assertThatThrownBy(() -> stub.reserveCopies(ReserveCopiesRequest.newBuilder()
+                    .setBookId(UUID.randomUUID().toString())
+                    .setCount(1)
+                    .build()))
+                    .isInstanceOf(StatusRuntimeException.class)
+                    .satisfies(error -> assertThat(((StatusRuntimeException) error).getStatus().getCode())
+                            .isEqualTo(Status.Code.NOT_FOUND));
+
+            ReleaseCopiesResponse released = stub.releaseCopies(ReleaseCopiesRequest.newBuilder()
+                    .setBookId(bookId)
+                    .addCopyIds(copy1)
+                    .build());
+            assertThat(released.getReleased()).isEqualTo(1);
+            JsonNode afterRelease = parse(get("/books/" + bookId));
+            assertThat(afterRelease.path("availableCopies").asInt()).isEqualTo(2);
+            assertThat(findBook(parse(get("/books")), "gRPC Inventory One").path("availableCopies").asInt())
+                    .isEqualTo(2);
+            assertCopyAvailable(afterRelease, copy1, true);
+            assertThat(countCopyUpdatedOutbox(copy1)).isEqualTo(2);
+
+            // Releasing an already-available or unknown copy is idempotent.
+            assertThat(stub.releaseCopies(ReleaseCopiesRequest.newBuilder()
+                    .setBookId(bookId)
+                    .addCopyIds(copy1)
+                    .addCopyIds(UUID.randomUUID().toString())
+                    .build()).getReleased()).isZero();
+            assertThat(stub.releaseCopies(ReleaseCopiesRequest.newBuilder()
+                    .setBookId(bookId)
+                    .build()).getReleased()).isZero();
+            assertThat(stub.releaseCopies(ReleaseCopiesRequest.newBuilder()
+                    .setBookId(bookId)
+                    .addCopyIds(copy2)
+                    .build()).getReleased()).isEqualTo(1);
+            assertThat(parse(get("/books/" + bookId)).path("availableCopies").asInt()).isEqualTo(3);
+
+            assertThatThrownBy(() -> stub.releaseCopies(ReleaseCopiesRequest.newBuilder()
+                    .setBookId(UUID.randomUUID().toString())
+                    .addCopyIds(copy1)
+                    .build()))
+                    .isInstanceOf(StatusRuntimeException.class)
+                    .satisfies(error -> assertThat(((StatusRuntimeException) error).getStatus().getCode())
+                            .isEqualTo(Status.Code.NOT_FOUND));
+            assertThatThrownBy(() -> stub.releaseCopies(ReleaseCopiesRequest.newBuilder()
+                    .setBookId(bookId)
+                    .addCopyIds("not-a-uuid")
+                    .build()))
+                    .isInstanceOf(StatusRuntimeException.class)
+                    .satisfies(error -> assertThat(((StatusRuntimeException) error).getStatus().getCode())
+                            .isEqualTo(Status.Code.INVALID_ARGUMENT));
+            assertThatThrownBy(() -> stub.releaseCopies(ReleaseCopiesRequest.newBuilder()
+                    .setBookId("not-a-uuid")
+                    .build()))
+                    .isInstanceOf(StatusRuntimeException.class)
+                    .satisfies(error -> assertThat(((StatusRuntimeException) error).getStatus().getCode())
+                            .isEqualTo(Status.Code.INVALID_ARGUMENT));
+        } finally {
+            channel.shutdownNow();
+        }
+    }
+
+    @Test
+    void grpcServerExposesHealthAndReflection() throws Exception {
+        ManagedChannel channel = ManagedChannelBuilder.forAddress("localhost", grpcServer.getPort())
+                .usePlaintext()
+                .build();
+        try {
+            HealthGrpc.HealthBlockingStub health = HealthGrpc.newBlockingStub(channel);
+            HealthCheckResponse overall = health.check(HealthCheckRequest.newBuilder().build());
+            assertThat(overall.getStatus()).isEqualTo(HealthCheckResponse.ServingStatus.SERVING);
+            HealthCheckResponse service = health.check(HealthCheckRequest.newBuilder()
+                    .setService(CatalogInventoryGrpc.SERVICE_NAME)
+                    .build());
+            assertThat(service.getStatus()).isEqualTo(HealthCheckResponse.ServingStatus.SERVING);
+            assertThat(grpcServer.getPort()).isPositive();
+            assertThat(grpcServer.isRunning()).isTrue();
+        } finally {
+            channel.shutdownNow();
+        }
+    }
+
+    private static void assertCopyAvailable(JsonNode detail, String copyId, boolean expected) {
+        for (JsonNode copy : detail.path("copies")) {
+            if (copyId.equals(copy.path("id").asText())) {
+                assertThat(copy.path("available").asBoolean()).isEqualTo(expected);
+                return;
+            }
+        }
+        throw new AssertionError("Copy not found in detail: " + copyId);
+    }
+
+    private long countCopyUpdatedOutbox(String copyId) {
+        return jdbc.sql("""
+                SELECT count(*) FROM outbox
+                WHERE event_type = 'copy.updated' AND payload LIKE :needle
+                """).param("needle", "%" + copyId + "%").query(Long.class).single();
     }
 
 

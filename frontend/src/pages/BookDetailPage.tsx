@@ -1,15 +1,34 @@
-import { useQuery } from '@tanstack/react-query';
-import { fetchBook } from '../api';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { borrowBook, fetchBook } from '../api';
 import { availabilityLabel } from '../availability';
 import { useAuth } from '../auth-context';
 import { EditBookPanel } from '../components/EditBookPanel';
 import { navigate } from '../navigation';
 
+function formatDue(value: string): string {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) {
+    return value;
+  }
+  return date.toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
+}
+
 export function BookDetailPage({ id }: { id: string }) {
-  const { canManageCatalog } = useAuth();
+  const { user, canManageCatalog } = useAuth();
+  const queryClient = useQueryClient();
   const { data: book, error } = useQuery({
     queryKey: ['book', id],
     queryFn: () => fetchBook(id),
+  });
+  const borrowMutation = useMutation({
+    mutationFn: () => borrowBook(id),
+    onSuccess: async () => {
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['book', id] }),
+        queryClient.invalidateQueries({ queryKey: ['books'] }),
+        queryClient.invalidateQueries({ queryKey: ['loans'] }),
+      ]);
+    },
   });
 
   return (
@@ -66,6 +85,34 @@ export function BookDetailPage({ id }: { id: string }) {
               </dd>
             </div>
           </dl>
+
+          <div className="borrow-panel">
+            {!user && <p className="borrow-hint">Sign in to borrow this book.</p>}
+            {user && book.availableCopies > 0 && (
+              <button
+                type="button"
+                className="auth-button"
+                data-testid="borrow-button"
+                disabled={borrowMutation.isPending}
+                onClick={() => borrowMutation.mutate()}
+              >
+                {borrowMutation.isPending ? 'Borrowing…' : 'Borrow'}
+              </button>
+            )}
+            {user && book.availableCopies === 0 && (
+              <p className="borrow-hint">All copies are currently on loan.</p>
+            )}
+            {borrowMutation.isSuccess && (
+              <p className="state success borrow-status" role="status" data-testid="borrow-status">
+                Book borrowed. Due {formatDue(borrowMutation.data.dueAt)}.
+              </p>
+            )}
+            {borrowMutation.isError && (
+              <p className="state error borrow-status" role="alert">
+                Could not borrow this book: {borrowMutation.error.message}
+              </p>
+            )}
+          </div>
 
           <section className="copies">
             <h2>Copies</h2>

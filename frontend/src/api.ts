@@ -1,9 +1,10 @@
 import { accessToken } from './auth';
-import type { BookDetail, BookSummary, Copy, Member, SearchResponse } from './types';
+import type { BookDetail, BookSummary, Copy, Loan, Member, SearchResponse } from './types';
 
 const BASE = '/api/catalog';
 const SEARCH_BASE = '/api/search';
 const MEMBERS_BASE = '/api/members';
+const CIRCULATION_BASE = '/api/circulation';
 
 async function getJson<T>(url: string): Promise<T> {
   const response = await fetch(url);
@@ -157,4 +158,24 @@ export function suspendMember(id: string): Promise<Member> {
 
 export function reactivateMember(id: string): Promise<Member> {
   return postMemberAction(`${MEMBERS_BASE}/${encodeURIComponent(id)}/reactivate`);
+}
+
+export function fetchMyLoans(): Promise<Loan[]> {
+  return authGetJson<Loan[]>(`${CIRCULATION_BASE}/loans`);
+}
+
+export function borrowBook(bookId: string): Promise<Loan> {
+  return authJsonMutation<Loan>(`${CIRCULATION_BASE}/loans`, 'POST', { bookId });
+}
+
+export async function returnLoan(id: string): Promise<Loan> {
+  const authHeaders = await authorizationHeader();
+  const response = await fetch(`${CIRCULATION_BASE}/loans/${encodeURIComponent(id)}/return`, {
+    method: 'POST',
+    headers: authHeaders,
+  });
+  if (!response.ok) {
+    throw new Error(await errorMessage(response));
+  }
+  return response.json() as Promise<Loan>;
 }

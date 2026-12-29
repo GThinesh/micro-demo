@@ -706,6 +706,44 @@ a {
   align-items: end;
 }
 
+.borrow-panel {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem;
+  margin-top: 1.5rem;
+}
+
+.borrow-hint {
+  margin: 0;
+  color: var(--muted);
+}
+
+.borrow-status {
+  margin-top: 0;
+}
+
+.loan-book-title {
+  display: block;
+  font-weight: 600;
+}
+
+.loan-book-author {
+  display: block;
+  color: var(--muted);
+  font-size: 0.8rem;
+}
+
+.loan-returned-at {
+  color: var(--muted);
+  font-size: 0.8rem;
+}
+
+.member-status.status-returned {
+  color: var(--muted);
+  background: rgb(109 100 89 / 12%);
+}
+
 @media (max-width: 620px) {
   .detail-header {
     grid-template-columns: 1fr;

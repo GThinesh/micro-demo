@@ -15,7 +15,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        service: [catalog, search, members]
+        service: [catalog, search, members, circulation]
     steps:
       - uses: actions/checkout@v4
 

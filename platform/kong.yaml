@@ -56,6 +56,26 @@ data:
             paths:
               - /
             strip_path: false
+      - name: search
+        url: http://search.dev.svc.cluster.local:8080
+        routes:
+          - name: search-api-read
+            paths:
+              - /api/search
+            methods:
+              - GET
+              - HEAD
+              - OPTIONS
+            strip_path: false
+          - name: search-api-write
+            paths:
+              - /api/search
+            methods:
+              - POST
+              - PUT
+              - PATCH
+              - DELETE
+            strip_path: false
       - name: catalog-partner
         url: http://catalog.dev.svc.cluster.local:8080/api/catalog
         routes:
@@ -114,6 +134,28 @@ data:
           policy: local
           limit_by: ip
           second: 20
+          minute: 600
+      - name: jwt
+        route: search-api-write
+        config:
+          key_claim_name: iss
+          claims_to_verify:
+            - exp
+          header_names:
+            - authorization
+      - name: rate-limiting
+        route: search-api-read
+        config:
+          policy: local
+          limit_by: ip
+          second: 10
+          minute: 600
+      - name: rate-limiting
+        route: search-api-write
+        config:
+          policy: local
+          limit_by: ip
+          second: 10
           minute: 600
       - name: key-auth
         route: partner-catalog-read

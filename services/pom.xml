@@ -18,6 +18,7 @@
 
   <modules>
     <module>catalog</module>
+    <module>search</module>
   </modules>
 
   <properties>

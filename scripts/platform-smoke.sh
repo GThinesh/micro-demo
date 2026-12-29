@@ -24,6 +24,9 @@ kubectl -n istio-system get daemonset istio-cni-node >/dev/null 2>&1 || fail "is
 kubectl -n dev get gateway waypoint >/dev/null 2>&1 || fail "dev waypoint gateway missing"
 kubectl -n dev rollout status deployment/waypoint --timeout=120s >/dev/null 2>&1 \
   || fail "dev waypoint is not ready"
+kubectl -n dev get statefulset meilisearch >/dev/null 2>&1 || fail "meilisearch statefulset missing"
+kubectl -n dev rollout status statefulset/meilisearch --timeout=120s >/dev/null 2>&1 \
+  || fail "meilisearch is not ready"
 
 code="$(curl -s -o /dev/null -w '%{http_code}' "http://localhost:${KONG_HOST_PORT}/probe")"
 [ "$code" = "200" ] || fail "probe route through Kong returned HTTP $code (expected 200)"

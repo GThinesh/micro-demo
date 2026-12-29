@@ -1,10 +1,11 @@
 import { accessToken } from './auth';
-import type { BookDetail, BookSummary } from './types';
+import type { BookDetail, BookSummary, SearchResponse } from './types';
 
 const BASE = '/api/catalog';
+const SEARCH_BASE = '/api/search';
 
-async function getJson<T>(path: string): Promise<T> {
-  const response = await fetch(`${BASE}${path}`);
+async function getJson<T>(url: string): Promise<T> {
+  const response = await fetch(url);
   if (!response.ok) {
     throw new Error(await errorMessage(response));
   }
@@ -41,11 +42,15 @@ async function authorizationHeader(): Promise<Record<string, string>> {
 }
 
 export function fetchBooks(): Promise<BookSummary[]> {
-  return getJson<BookSummary[]>('/books');
+  return getJson<BookSummary[]>(`${BASE}/books`);
 }
 
 export function fetchBook(id: string): Promise<BookDetail> {
-  return getJson<BookDetail>(`/books/${encodeURIComponent(id)}`);
+  return getJson<BookDetail>(`${BASE}/books/${encodeURIComponent(id)}`);
+}
+
+export function searchBooks(query: string): Promise<SearchResponse> {
+  return getJson<SearchResponse>(`${SEARCH_BASE}/books?q=${encodeURIComponent(query)}`);
 }
 
 export interface CreateBookInput {

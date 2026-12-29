@@ -16,6 +16,10 @@ if [ ! -f services/catalog/target/catalog.jar ]; then
   echo "deploy: services/catalog/target/catalog.jar missing; run make build first" >&2
   exit 1
 fi
+if [ ! -f services/search/target/search.jar ]; then
+  echo "deploy: services/search/target/search.jar missing; run make build first" >&2
+  exit 1
+fi
 if [ ! -f frontend/dist/index.html ]; then
   echo "deploy: frontend/dist/index.html missing; run make build first" >&2
   exit 1
@@ -51,6 +55,20 @@ ensure_keycloak_database() {
   fi
 }
 
+ensure_search_database() {
+  local password
+  password="$(kubectl -n dev get secret search-db -o jsonpath='{.data.DB_PASSWORD}' | base64 -d)"
+  kubectl -n dev exec statefulset/postgres -- psql -U postgres -v ON_ERROR_STOP=1 \
+    -c "DO \$\$ BEGIN IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'search') THEN CREATE ROLE search LOGIN; END IF; END \$\$;" >/dev/null
+  kubectl -n dev exec statefulset/postgres -- psql -U postgres -v ON_ERROR_STOP=1 \
+    -c "ALTER ROLE search WITH LOGIN PASSWORD '${password}';" >/dev/null
+  if ! kubectl -n dev exec statefulset/postgres -- psql -U postgres -tAc \
+      "SELECT 1 FROM pg_database WHERE datname = 'search'" | grep -q 1; then
+    kubectl -n dev exec statefulset/postgres -- psql -U postgres -v ON_ERROR_STOP=1 \
+      -c "CREATE DATABASE search OWNER search;" >/dev/null
+  fi
+}
+
 ensure_secret postgres-admin --from-literal=POSTGRES_PASSWORD="$(random_password)"
 ensure_secret catalog-db \
   --from-literal=DB_USERNAME=catalog \
@@ -58,18 +76,26 @@ ensure_secret catalog-db \
 ensure_secret keycloak-db \
   --from-literal=DB_USERNAME=keycloak \
   --from-literal=DB_PASSWORD="$(random_password)"
+ensure_secret search-db \
+  --from-literal=DB_USERNAME=search \
+  --from-literal=DB_PASSWORD="$(random_password)"
+ensure_secret meilisearch-master-key \
+  --from-literal=MEILI_MASTER_KEY="$(random_password)"
 ensure_secret partner-api \
   --from-literal=API_KEY="$(random_password)"
 
 echo "deploy: building and pushing images (tag ${TAG})"
 podman build -q -t "${IMAGE_BASE}/catalog:${TAG}" -f services/catalog/Dockerfile services/catalog
 podman push -q --tls-verify=false "${IMAGE_BASE}/catalog:${TAG}"
+podman build -q -t "${IMAGE_BASE}/search:${TAG}" -f services/search/Dockerfile services/search
+podman push -q --tls-verify=false "${IMAGE_BASE}/search:${TAG}"
 podman build -q -t "${IMAGE_BASE}/frontend:${TAG}" -f frontend/Dockerfile frontend
 podman push -q --tls-verify=false "${IMAGE_BASE}/frontend:${TAG}"
 
 kubectl apply -f platform/postgres.yaml
 kubectl -n dev rollout status statefulset/postgres --timeout=180s
 ensure_keycloak_database
+ensure_search_database
 
 echo "deploy: applying Keycloak realm and deployment"
 kubectl -n dev create configmap keycloak-realm \
@@ -93,8 +119,14 @@ echo "deploy: applying Redpanda event backbone and schema registry"
 kubectl apply -f platform/redpanda.yaml
 kubectl -n redpanda rollout status statefulset/redpanda --timeout=240s
 
+echo "deploy: applying Meilisearch search read model"
+kubectl apply -f platform/meilisearch.yaml
+kubectl -n dev rollout status statefulset/meilisearch --timeout=240s
+
 kubectl apply -f services/catalog/k8s/catalog.yaml
 kubectl -n dev set image deployment/catalog catalog="${IMAGE_BASE}/catalog:${TAG}" >/dev/null
+kubectl apply -f services/search/k8s/search.yaml
+kubectl -n dev set image deployment/search search="${IMAGE_BASE}/search:${TAG}" >/dev/null
 kubectl apply -f frontend/k8s/frontend.yaml
 kubectl -n dev set image deployment/frontend frontend="${IMAGE_BASE}/frontend:${TAG}" >/dev/null
 
@@ -102,6 +134,7 @@ kubectl apply -f "$KONG_TMP"
 kubectl -n kong rollout restart deployment/kong >/dev/null
 
 kubectl -n dev rollout status deployment/catalog --timeout=240s
+kubectl -n dev rollout status deployment/search --timeout=240s
 kubectl -n dev rollout status deployment/frontend --timeout=120s
 kubectl -n kong rollout status deployment/kong --timeout=120s
-echo "deploy: catalog slice is live behind Kong on http://localhost:${KONG_HOST_PORT}"
+echo "deploy: catalog + search slice is live behind Kong on http://localhost:${KONG_HOST_PORT}"

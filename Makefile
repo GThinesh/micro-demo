@@ -3,7 +3,7 @@ SHELL := bash
 WSL_DISTRO ?= Ubuntu
 WSL = MSYS_NO_PATHCONV=1 wsl.exe -d "$(WSL_DISTRO)" --cd "$(CURDIR)" --
 
-.PHONY: help doctor test-doctor test-platform check-distro up down smoke build deploy test-catalog test-e2e test-mesh verify-events check-event-schema
+.PHONY: help doctor test-doctor test-platform check-distro up down smoke build deploy test-catalog test-search test-services test-e2e test-mesh verify-events check-event-schema
 
 help:
 	@echo "Targets:"
@@ -13,9 +13,11 @@ help:
 	@echo "  up             Create kind cluster (Podman in WSL), local registry, namespaces, Kong"
 	@echo "  smoke          Verify namespaces, Kong probe route, registry push and in-cluster pull"
 	@echo "  down           Tear down the cluster and local registry"
-	@echo "  build          Build the catalog service jar and the frontend bundle on the host"
-	@echo "  deploy         Build images, push to local registry, roll the catalog slice into dev"
+	@echo "  build          Build the catalog and search service jars and the frontend bundle on the host"
+	@echo "  deploy         Build images, push to local registry, roll catalog + search + Meilisearch into dev"
 	@echo "  test-catalog   Run catalog unit + Testcontainers integration tests in WSL"
+	@echo "  test-search    Run search unit + Testcontainers integration tests in WSL (Postgres, Redpanda, Meilisearch)"
+	@echo "  test-services  Run catalog and search service test suites in WSL"
 	@echo "  test-e2e       Run Playwright journeys against the deployed platform"
 	@echo "  test-mesh      Prove ambient STRICT mTLS: non-mesh denied, mesh allowed, identity/metrics"
 	@echo "  verify-events  Consume and decode published catalog.events records from Redpanda"
@@ -51,6 +53,11 @@ deploy: build check-distro
 
 test-catalog: check-distro
 	@$(WSL) bash scripts/test-catalog.sh
+
+test-search: check-distro
+	@$(WSL) bash scripts/test-search.sh
+
+test-services: test-catalog test-search
 
 test-e2e:
 	@bash scripts/e2e.sh

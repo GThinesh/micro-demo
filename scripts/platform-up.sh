@@ -107,7 +107,7 @@ kubectl apply -f platform/istio.yaml
 # Enroll pre-existing workloads when upgrading a running cluster into the mesh.
 # Namespace ambient labels must exist before the restarted pods are created.
 if [ "$istio_installed_now" = 1 ]; then
-  for deployment in probe catalog frontend keycloak; do
+  for deployment in probe catalog frontend keycloak search; do
     if kubectl -n dev get deployment "$deployment" >/dev/null 2>&1; then
       kubectl -n dev rollout restart "deployment/$deployment" >/dev/null
       kubectl -n dev rollout status "deployment/$deployment" --timeout=300s
@@ -124,6 +124,12 @@ if [ "$istio_installed_now" = 1 ]; then
 fi
 
 kubectl apply -f platform/redpanda.yaml
+if ! kubectl -n dev get secret meilisearch-master-key >/dev/null 2>&1; then
+  kubectl -n dev create secret generic meilisearch-master-key \
+    --from-literal=MEILI_MASTER_KEY="$(openssl rand -hex 16)" >/dev/null
+  echo "platform-up: created generated dev secret 'meilisearch-master-key'"
+fi
+kubectl apply -f platform/meilisearch.yaml
 kubectl apply -f platform/probe.yaml
 kubectl apply -f platform/kong.yaml
 
@@ -135,6 +141,7 @@ for _ in $(seq 1 60); do
 done
 kubectl -n dev rollout status deployment/waypoint --timeout=180s
 kubectl -n redpanda rollout status statefulset/redpanda --timeout=240s
+kubectl -n dev rollout status statefulset/meilisearch --timeout=240s
 kubectl -n dev rollout status deployment/probe --timeout=180s
 kubectl -n kong rollout status deployment/kong --timeout=180s
 echo "platform-up: platform ready"

@@ -14,6 +14,13 @@ export interface Copy {
   available: boolean;
 }
 
+export interface SearchResponse {
+  query: string;
+  hits: BookSummary[];
+  estimatedTotalHits: number;
+  limit: number;
+}
+
 export interface BookDetail extends BookSummary {
   description: string | null;
   copies: Copy[];

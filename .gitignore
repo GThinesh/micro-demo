@@ -16,3 +16,7 @@ Thumbs.db
 !.env.example
 *.log
 .kube/
+
+# Test artifacts
+test-results/
+playwright-report/

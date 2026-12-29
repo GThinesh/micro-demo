@@ -21,6 +21,20 @@ data:
             paths:
               - /probe
             strip_path: true
+      - name: catalog
+        url: http://catalog.dev.svc.cluster.local:8080
+        routes:
+          - name: catalog-api
+            paths:
+              - /api/catalog
+            strip_path: false
+      - name: frontend
+        url: http://frontend.dev.svc.cluster.local:80
+        routes:
+          - name: frontend-web
+            paths:
+              - /
+            strip_path: false
 ---
 apiVersion: apps/v1
 kind: Deployment

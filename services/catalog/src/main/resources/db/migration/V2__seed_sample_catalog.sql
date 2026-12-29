@@ -1,0 +1,19 @@
+INSERT INTO books (id, title, author, isbn, subject, description, created_at, updated_at) VALUES
+('11111111-1111-1111-1111-111111111111', 'Clean Code', 'Robert C. Martin', '9780132350884', 'Software Engineering',
+ 'A handbook of agile software craftsmanship.', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z'),
+('22222222-2222-2222-2222-222222222222', 'The Pragmatic Programmer', 'Andrew Hunt and David Thomas', '9780135957059', 'Software Engineering',
+ 'Your journey to mastery, from journeyman to master.', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z'),
+('33333333-3333-3333-3333-333333333333', 'Designing Data-Intensive Applications', 'Martin Kleppmann', '9781449373320', 'Distributed Systems',
+ 'The big ideas behind reliable, scalable, and maintainable systems.', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z'),
+('44444444-4444-4444-4444-444444444444', 'The Library Book', 'Susan Orlean', '9781476740188', 'Nonfiction',
+ 'A story of libraries, their keepers, and the fire that threatened them.', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z');
+
+INSERT INTO copies (id, book_id, barcode, available) VALUES
+('a1111111-1111-1111-1111-111111111111', '11111111-1111-1111-1111-111111111111', 'CC-001', TRUE),
+('a1111111-1111-1111-1111-111111111112', '11111111-1111-1111-1111-111111111111', 'CC-002', TRUE),
+('a1111111-1111-1111-1111-111111111113', '11111111-1111-1111-1111-111111111111', 'CC-003', FALSE),
+('a2222222-2222-2222-2222-222222222221', '22222222-2222-2222-2222-222222222222', 'PP-001', TRUE),
+('a2222222-2222-2222-2222-222222222222', '22222222-2222-2222-2222-222222222222', 'PP-002', TRUE),
+('a3333333-3333-3333-3333-333333333331', '33333333-3333-3333-3333-333333333333', 'DDIA-001', TRUE),
+('a4444444-4444-4444-4444-444444444441', '44444444-4444-4444-4444-444444444444', 'LB-001', FALSE),
+('a4444444-4444-4444-4444-444444444442', '44444444-4444-4444-4444-444444444444', 'LB-002', FALSE);

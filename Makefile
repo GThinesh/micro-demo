@@ -3,7 +3,7 @@ SHELL := bash
 WSL_DISTRO ?= Ubuntu
 WSL = MSYS_NO_PATHCONV=1 wsl.exe -d "$(WSL_DISTRO)" --cd "$(CURDIR)" --
 
-.PHONY: help doctor test-doctor test-platform check-distro up down smoke build deploy test-catalog test-e2e
+.PHONY: help doctor test-doctor test-platform check-distro up down smoke build deploy test-catalog test-e2e test-mesh
 
 help:
 	@echo "Targets:"
@@ -17,6 +17,7 @@ help:
 	@echo "  deploy         Build images, push to local registry, roll the catalog slice into dev"
 	@echo "  test-catalog   Run catalog unit + Testcontainers integration tests in WSL"
 	@echo "  test-e2e       Run Playwright journeys against the deployed platform"
+	@echo "  test-mesh      Prove ambient STRICT mTLS: non-mesh denied, mesh allowed, identity/metrics"
 
 check-distro:
 	@case "$(WSL_DISTRO)" in *[!A-Za-z0-9._-]*) echo "invalid WSL_DISTRO: $(WSL_DISTRO)" >&2; exit 1;; esac
@@ -51,3 +52,6 @@ test-catalog: check-distro
 
 test-e2e:
 	@bash scripts/e2e.sh
+
+test-mesh: check-distro
+	@$(WSL) bash scripts/mesh-proof.sh

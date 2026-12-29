@@ -85,7 +85,26 @@ case "$*" in
   "get namespace "*)
     if [ "${STUB_MISSING_NS:-}" = "$3" ]; then exit 1; fi
     ;;
+  *"get deployment istiod"*)
+    if [ "${STUB_ISTIO_MISSING:-0}" = 1 ] && [ ! -f "$STUB_STATE/istio" ]; then exit 1; fi
+    ;;
+  *"get daemonset ztunnel"*|*"get daemonset istio-cni-node"*)
+    if [ "${STUB_ISTIO_MISSING:-0}" = 1 ]; then exit 1; fi
+    ;;
+  *"get crd gateways.gateway.networking.k8s.io"*)
+    if [ "${STUB_ISTIO_MISSING:-0}" = 1 ] && [ ! -f "$STUB_STATE/istio" ]; then exit 1; fi
+    ;;
   *" wait "*) exit "${STUB_PULL_FAIL:-0}" ;;
+esac
+exit 0
+EOF
+
+write_stub "$STUB_DIR" istioctl <<'EOF'
+#!/bin/sh
+echo "istioctl $*" >> "$STUB_STATE/calls.log"
+case "$1" in
+  version) echo "client version: 1.32.2" ;;
+  install) touch "$STUB_STATE/istio" ;;
 esac
 exit 0
 EOF
@@ -163,7 +182,9 @@ test_up_creates_everything() {
     && contains "$(calls)" "kind create cluster" \
     && contains "$(calls)" "podman run" \
     && contains "$(calls)" "kubectl apply -f platform/namespaces.yaml" \
+    && contains "$(calls)" "kubectl apply -f platform/istio.yaml" \
     && contains "$(calls)" "kubectl apply -f platform/kong.yaml" \
+    && contains "$(calls)" "kubectl -n dev rollout status deployment/waypoint" \
     && contains "$(calls)" "rollout status deployment/kong" \
     && [ -f "$STATE_DIR/cluster" ] \
     && [ -f "$STATE_DIR/registry" ]; then
@@ -182,6 +203,22 @@ test_up_is_idempotent() {
     && contains "$(output)" "already exists" \
     && ! contains "$(calls)" "kind create cluster" \
     && ! contains "$(calls)" "podman run"; then
+    return 0
+  fi
+  diagnose
+  return 1
+}
+
+test_up_installs_istio_ambient_when_missing() {
+  new_case
+  run_platform platform-up.sh STUB_ISTIO_MISSING=1
+  local status=$?
+  if [ "$status" -eq 0 ] \
+    && contains "$(output)" "Gateway API CRDs v1.7.0" \
+    && contains "$(output)" "Istio ambient profile 1.32.2" \
+    && contains "$(calls)" "istioctl install --set profile=ambient --skip-confirmation" \
+    && contains "$(calls)" "kubectl apply -f platform/istio.yaml" \
+    && [ -f "$STATE_DIR/istio" ]; then
     return 0
   fi
   diagnose
@@ -225,6 +262,8 @@ test_smoke_passes_on_healthy_platform() {
   local status=$?
   if [ "$status" -eq 0 ] \
     && contains "$(output)" "all OK" \
+    && contains "$(calls)" "kubectl -n istio-system get deployment istiod" \
+    && contains "$(calls)" "kubectl -n dev get gateway waypoint" \
     && contains "$(calls)" "kubectl -n dev run registry-pull-test"; then
     return 0
   fi
@@ -302,6 +341,7 @@ run_test_case() {
 }
 
 run_test_case "up creates cluster, registry, manifests and waits for rollouts" test_up_creates_everything
+run_test_case "up installs Istio ambient when it is missing" test_up_installs_istio_ambient_when_missing
 run_test_case "up is idempotent when cluster and registry exist" test_up_is_idempotent
 run_test_case "down removes cluster and registry" test_down_removes_cluster_and_registry
 run_test_case "down reports failure instead of claiming success" test_down_reports_failure

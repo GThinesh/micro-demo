@@ -4,6 +4,7 @@ metadata:
   name: kong
   labels:
     app.kubernetes.io/part-of: micro-demo
+    istio.io/dataplane-mode: ambient
 ---
 apiVersion: v1
 kind: ConfigMap

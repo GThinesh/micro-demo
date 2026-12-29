@@ -35,6 +35,24 @@ ensure_tool kubectl "v${KUBECTL_VERSION}" "kubectl version --client" \
 ensure_tool kind "$KIND_VERSION" "kind --version" \
   "https://kind.sigs.k8s.io/dl/v${KIND_VERSION}/kind-linux-amd64"
 
+ensure_istioctl() {
+  local installed tmp
+  if command -v istioctl >/dev/null 2>&1; then
+    installed="$(istioctl version --remote=false 2>/dev/null || true)"
+    if [[ "$installed" == *"${ISTIO_VERSION}"* ]]; then
+      return 0
+    fi
+  fi
+  echo "platform-up: installing istioctl ${ISTIO_VERSION} into $HOME/.local/bin"
+  mkdir -p "$HOME/.local/bin"
+  tmp="$(mktemp -d)"
+  curl -fsSL -o "$tmp/istioctl.tar.gz" \
+    "https://github.com/istio/istio/releases/download/${ISTIO_VERSION}/istioctl-${ISTIO_VERSION}-linux-amd64.tar.gz"
+  tar -xzf "$tmp/istioctl.tar.gz" -C "$tmp"
+  install -m 0755 "$tmp/istioctl" "$HOME/.local/bin/istioctl"
+  rm -rf "$tmp"
+}
+
 clusters="$(kind get clusters 2>/dev/null || true)"
 if ! grep -qx "$CLUSTER_NAME" <<< "$clusters"; then
   echo "platform-up: creating kind cluster '$CLUSTER_NAME'"
@@ -66,10 +84,55 @@ for _ in $(seq 1 30); do
 done
 curl -fsS "http://localhost:${REGISTRY_HOST_PORT}/v2/" >/dev/null
 
+istio_installed_now=0
+if kubectl -n istio-system get deployment istiod >/dev/null 2>&1 \
+  && kubectl -n istio-system get daemonset ztunnel >/dev/null 2>&1 \
+  && kubectl -n istio-system get daemonset istio-cni-node >/dev/null 2>&1; then
+  echo "platform-up: Istio ambient already installed"
+else
+  ensure_istioctl
+  if ! kubectl get crd gateways.gateway.networking.k8s.io >/dev/null 2>&1; then
+    echo "platform-up: installing Gateway API CRDs v${GATEWAY_API_VERSION}"
+    kubectl apply --server-side -f \
+      "https://github.com/kubernetes-sigs/gateway-api/releases/download/v${GATEWAY_API_VERSION}/experimental-install.yaml"
+  fi
+  echo "platform-up: installing Istio ambient profile ${ISTIO_VERSION}"
+  istioctl install --set profile=ambient --skip-confirmation
+  istio_installed_now=1
+fi
+
 kubectl apply -f platform/namespaces.yaml
+kubectl apply -f platform/istio.yaml
+
+# Enroll pre-existing workloads when upgrading a running cluster into the mesh.
+# Namespace ambient labels must exist before the restarted pods are created.
+if [ "$istio_installed_now" = 1 ]; then
+  for deployment in probe catalog frontend keycloak; do
+    if kubectl -n dev get deployment "$deployment" >/dev/null 2>&1; then
+      kubectl -n dev rollout restart "deployment/$deployment" >/dev/null
+      kubectl -n dev rollout status "deployment/$deployment" --timeout=300s
+    fi
+  done
+  if kubectl -n dev get statefulset postgres >/dev/null 2>&1; then
+    kubectl -n dev rollout restart statefulset/postgres >/dev/null
+    kubectl -n dev rollout status statefulset/postgres --timeout=180s
+  fi
+  if kubectl -n kong get deployment kong >/dev/null 2>&1; then
+    kubectl -n kong rollout restart deployment/kong >/dev/null
+    kubectl -n kong rollout status deployment/kong --timeout=120s
+  fi
+fi
+
 kubectl apply -f platform/probe.yaml
 kubectl apply -f platform/kong.yaml
 
+for _ in $(seq 1 60); do
+  if kubectl -n dev get deployment waypoint >/dev/null 2>&1; then
+    break
+  fi
+  sleep 1
+done
+kubectl -n dev rollout status deployment/waypoint --timeout=180s
 kubectl -n dev rollout status deployment/probe --timeout=180s
 kubectl -n kong rollout status deployment/kong --timeout=180s
 echo "platform-up: platform ready"

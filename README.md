@@ -65,12 +65,12 @@ sudo apt-get install -y podman uidmap slirp4netns fuse-overlayfs git tar gzip ca
 Then:
 
 ```bash
-make up      # kind cluster, local registry on 127.0.0.1:5001, dev/staging/prod namespaces, Kong (DB-less)
-make smoke   # checks namespaces, Kong probe route (http://localhost:8000/probe), registry push + in-cluster pull
+make up      # kind cluster, local registry on 127.0.0.1:5001, dev/staging/prod namespaces, Istio ambient mesh + waypoint, Kong (DB-less)
+make smoke   # checks namespaces, Istio ambient/waypoint, Kong probe route (http://localhost:8000/probe), registry push + in-cluster pull
 make down    # removes the cluster and local registry
 ```
 
-`make up` installs `kind` and `kubectl` into WSL's `~/.local/bin` if they are missing. Kong exposes the probe route on the host at `http://localhost:8000/probe`. The local registry listens on `127.0.0.1:5001` and is mirrored inside the cluster for `localhost:5001` image references. More targets arrive with later tickets.
+`make up` installs `kind`, `kubectl` and `istioctl` 1.32.2 into WSL's `~/.local/bin` if they are missing. It installs Istio in ambient mode with the Gateway API v1.7.0 CRDs, enrolls `dev` and `kong` in the mesh, creates the `dev` waypoint and applies STRICT mTLS in `dev`. Kong exposes the probe route on the host at `http://localhost:8000/probe`. The local registry listens on `127.0.0.1:5001` and is mirrored inside the cluster for `localhost:5001` image references. More targets arrive with later tickets.
 
 For catalog tests, install Maven and JDK 25 in WSL too (Testcontainers runs against the rootless Podman socket):
 
@@ -86,6 +86,7 @@ make build          # package the catalog jar (Java 25) and build the SPA (pnpm)
 make deploy         # build images, push to the local registry, roll Postgres + catalog + frontend + Kong routes into dev
 make test-catalog   # unit + Testcontainers integration tests (run in WSL)
 make test-e2e       # Playwright journeys against the deployed platform
+make test-mesh      # prove ambient STRICT mTLS: non-mesh pod denied, mesh pod allowed, identity/metrics
 ```
 
 Host URLs through Kong:
@@ -120,17 +121,57 @@ Keycloak is proxied through Kong under `/auth` (`KC_HTTP_RELATIVE_PATH=/auth`, `
 
 To re-import an edited realm file, reset the `keycloak` database (or delete the `library` realm) and rerun `make deploy`; repeat deploys otherwise leave existing realm data, keys and sessions intact.
 
+## Service mesh: Istio ambient and STRICT mTLS
+
+`make up` installs Istio 1.32.2 with the `ambient` profile (no sidecars: `istiod`, `istio-cni-node` and a per-node `ztunnel` in `istio-system`) and Gateway API v1.7.0 CRDs. The platform manifests enroll `dev` (with `istio.io/use-waypoint: waypoint`) and `kong` with `istio.io/dataplane-mode: ambient`. `platform/istio.yaml` creates the `dev` waypoint Gateway (L7 Envoy proxy over HBONE) and a namespace-wide STRICT `PeerAuthentication` in `dev`.
+
+Topology:
+
+- **`dev` services** are ambient workloads. Service traffic is wrapped in HBONE/mTLS by ztunnel and L7-processed by the `waypoint` proxy with SPIFFE identities `spiffe://cluster.local/ns/dev/sa/default`.
+- **`kong`** is also enrolled in ambient so outbound calls from Kong to `dev` services (Catalog, Frontend, Keycloak, Probe) carry a mesh identity and satisfy STRICT mTLS. The `kong` namespace has no STRICT PeerAuthentication, so plaintext host edge traffic (browser/curl -> NodePort -> Kong on `localhost:8000`) keeps working.
+- **Any unmeshed pod** (a pod in a namespace without `istio.io/dataplane-mode=ambient`, e.g. `default`) has no SPIFFE identity and its calls to Catalog are rejected by `dev`'s STRICT policy.
+
+Prove the behavior (runs inside WSL, creates and cleans up two temporary client pods):
+
+```bash
+make test-mesh
+```
+
+`scripts/mesh-proof.sh` checks ambient enrollment, waypoint readiness, STRICT PeerAuthentication, and ztunnel workload identity/authorization (`istioctl ztunnel-config workloads -o json`). It then runs a meshed pod in `dev` (Catalog GET succeeds with JSON) and an unmeshed pod in `default` (Catalog GET is denied), and scrapes waypoint and ztunnel metrics to assert `connection_security_policy="mutual_tls"` traffic with SPIFFE principals. Useful manual checks:
+
+```bash
+istioctl ztunnel-config workloads   # HBONE protocol, workloads, strict authorization policy
+istioctl ztunnel-config services    # services bound to the waypoint
+istioctl proxy-status               # waypoint + ztunnel configuration sync
+kubectl -n dev port-forward deploy/waypoint 15020:15020   # /stats/prometheus (istio_requests_total)
+kubectl -n istio-system port-forward ds/ztunnel 15020:15020  # /metrics (istio_tcp_connections_opened_total)
+```
+
 ### Platform resource footprint
 
-Core platform memory (measured with `podman stats --no-stream` on Windows 11 / WSL Ubuntu, single-node kind cluster running Kong and the probe workload, before application services were added):
+Core platform budget from ticket 02 is **1.5 GB** of container memory (measured with `podman stats --no-stream` on Windows 11 / WSL Ubuntu on a single-node kind cluster running Kong and the probe workload, before application services were added: control-plane ~985 MB + registry ~17 MB = ~1.0 GB).
+
+Istio ambient mesh footprint measured on the live cluster with `crictl stats` inside the kind node (container working set after the catalog slice and waypoint were deployed):
+
+| Component | Container | Memory |
+|---|---|---|
+| istiod | `discovery` | ~45 MB |
+| istio-cni node agent | `install-cni` | ~50 MB |
+| ztunnel (per node) | `istio-proxy` | ~9 MB |
+| dev waypoint proxy | `istio-proxy` | ~32 MB |
+| **Mesh total** | | **~136 MB** |
+
+Budget: core platform **1.5 GB** + mesh **0.25 GB** = **1.75 GB combined** for platform + mesh. Measured mesh working set (~136 MB) stays inside the 0.25 GB mesh budget.
+
+Current full demo stack measured with `podman stats --no-stream` (Kong, probe, Keycloak, Postgres, catalog, frontend, waypoint, plus Istio control plane):
 
 | Container | Memory |
 |---|---|
-| micro-demo-control-plane | ~985 MB |
-| kind-registry | ~17 MB |
-| **Total** | **~1.0 GB** |
+| micro-demo-control-plane | ~3.6 GB |
+| kind-registry | ~74 MB |
+| WSL used (`free -h`) | ~3.5 GiB |
 
-Budget: the core platform stays within **1.5 GB** of container memory, leaving the rest of the 10 GB WSL limit for application services and observability.
+The kind node container includes all application pods and container-image page cache; before mesh installation the same stack measured ~2.9 GB. The full stack remains well inside the 10 GB WSL memory limit.
 
 ## Repository layout
 

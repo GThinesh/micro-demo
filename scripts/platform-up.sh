@@ -131,6 +131,13 @@ if ! kubectl -n dev get secret meilisearch-master-key >/dev/null 2>&1; then
 fi
 kubectl apply -f platform/meilisearch.yaml
 kubectl apply -f platform/redis.yaml
+if ! kubectl -n dev get secret minio-credentials >/dev/null 2>&1; then
+  kubectl -n dev create secret generic minio-credentials \
+    --from-literal=MINIO_ROOT_USER=minio \
+    --from-literal=MINIO_ROOT_PASSWORD="$(openssl rand -hex 16)" >/dev/null
+  echo "platform-up: created generated dev secret 'minio-credentials'"
+fi
+kubectl apply -f platform/minio.yaml
 if ! kubectl -n dev get secret vault-dev-root-token >/dev/null 2>&1; then
   kubectl -n dev create secret generic vault-dev-root-token \
     --from-literal=VAULT_DEV_ROOT_TOKEN_ID="$(openssl rand -hex 16)" >/dev/null
@@ -150,6 +157,7 @@ kubectl -n dev rollout status deployment/waypoint --timeout=180s
 kubectl -n redpanda rollout status statefulset/redpanda --timeout=240s
 kubectl -n dev rollout status statefulset/meilisearch --timeout=240s
 kubectl -n dev rollout status deployment/redis --timeout=120s
+kubectl -n dev rollout status statefulset/minio --timeout=240s
 kubectl -n dev rollout status deployment/vault --timeout=180s
 kubectl -n dev rollout status deployment/probe --timeout=180s
 kubectl -n kong rollout status deployment/kong --timeout=180s

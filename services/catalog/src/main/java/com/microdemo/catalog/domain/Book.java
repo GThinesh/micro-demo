@@ -35,6 +35,12 @@ public class Book {
     @Column(columnDefinition = "text")
     private String description;
 
+    @Column(name = "cover_object_key", length = 255)
+    private String coverObjectKey;
+
+    @Column(name = "ebook_object_key", length = 255)
+    private String ebookObjectKey;
+
     @Column(name = "created_at", nullable = false)
     private Instant createdAt;
 
@@ -69,6 +75,14 @@ public class Book {
         this.isbn = details.isbn();
         this.subject = details.subject();
         this.description = details.description();
+    }
+
+    public void attachCover(String objectKey) {
+        this.coverObjectKey = objectKey;
+    }
+
+    public void attachEbook(String objectKey) {
+        this.ebookObjectKey = objectKey;
     }
 
     public Copy addCopy(String barcode) {
@@ -107,6 +121,14 @@ public class Book {
 
     public String getDescription() {
         return description;
+    }
+
+    public String getCoverObjectKey() {
+        return coverObjectKey;
+    }
+
+    public String getEbookObjectKey() {
+        return ebookObjectKey;
     }
 
     public Instant getCreatedAt() {

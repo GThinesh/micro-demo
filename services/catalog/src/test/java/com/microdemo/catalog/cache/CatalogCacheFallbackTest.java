@@ -59,6 +59,6 @@ class CatalogCacheFallbackTest {
     private static BookDetailResponse detail(UUID id) {
         Instant now = Instant.now();
         return new BookDetailResponse(id, "Title", "Author", "9780132350884", "Subject",
-                null, 0, 0, List.of(), now, now);
+                null, null, null, 0, 0, List.of(), now, now);
     }
 }

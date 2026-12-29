@@ -185,6 +185,8 @@ test_up_creates_everything() {
     && contains "$(calls)" "kubectl apply -f platform/istio.yaml" \
     && contains "$(calls)" "kubectl apply -f platform/kong.yaml" \
     && contains "$(calls)" "kubectl apply -f platform/vault.yaml" \
+    && contains "$(calls)" "kubectl apply -f platform/minio.yaml" \
+    && contains "$(calls)" "kubectl -n dev rollout status statefulset/minio" \
     && contains "$(calls)" "kubectl -n dev rollout status deployment/vault" \
     && contains "$(calls)" "kubectl -n dev rollout status deployment/waypoint" \
     && contains "$(calls)" "rollout status deployment/kong" \
@@ -267,6 +269,7 @@ test_smoke_passes_on_healthy_platform() {
     && contains "$(calls)" "kubectl -n istio-system get deployment istiod" \
     && contains "$(calls)" "kubectl -n dev get gateway waypoint" \
     && contains "$(calls)" "kubectl -n dev get deployment vault" \
+    && contains "$(calls)" "kubectl -n dev get statefulset minio" \
     && contains "$(calls)" "kubectl -n dev run registry-pull-test"; then
     return 0
   fi

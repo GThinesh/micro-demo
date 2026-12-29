@@ -69,7 +69,8 @@ a {
 }
 
 .auth-button,
-.create-book button {
+.create-book button,
+.edit-book button {
   padding: 0.45rem 0.9rem;
   border: 1px solid var(--accent);
   border-radius: 8px;
@@ -82,12 +83,14 @@ a {
 }
 
 .auth-button:hover,
-.create-book button:hover {
+.create-book button:hover,
+.edit-book button:hover {
   filter: brightness(1.08);
 }
 
 .auth-button:disabled,
-.create-book button:disabled {
+.create-book button:disabled,
+.edit-book button:disabled {
   opacity: 0.6;
   cursor: not-allowed;
 }
@@ -526,5 +529,185 @@ a {
     --accent: #e08a72;
     --good: #7fc99a;
     --bad: #f09485;
+  }
+}
+
+.detail-header {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 1.5rem;
+  align-items: start;
+}
+
+.book-cover {
+  width: 160px;
+  max-width: 100%;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  box-shadow: 0 8px 20px rgb(43 38 32 / 14%);
+  background: var(--card);
+}
+
+.card-cover {
+  width: 100%;
+  max-height: 160px;
+  object-fit: cover;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  margin-bottom: 0.4rem;
+  background: var(--paper);
+}
+
+.ebook-link {
+  margin: 1rem 0 0;
+}
+
+.ebook-link a {
+  color: var(--accent);
+  font-weight: 700;
+}
+
+.edit-book {
+  margin-top: 2.5rem;
+  padding: 1.25rem;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--card);
+}
+
+.edit-book h2,
+.edit-book h3 {
+  margin: 0 0 0.9rem;
+  font-size: 1rem;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--muted);
+}
+
+.edit-book h3 {
+  font-size: 0.85rem;
+}
+
+.edit-book form {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 0.85rem;
+}
+
+.edit-book .field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+}
+
+.edit-book .field-wide,
+.edit-book .form-actions {
+  grid-column: 1 / -1;
+}
+
+.edit-book label {
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.edit-book input:not([type='checkbox']),
+.edit-book textarea {
+  width: 100%;
+  padding: 0.5rem 0.65rem;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--paper);
+  color: var(--ink);
+  font: inherit;
+}
+
+.edit-book .form-actions {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.manage-media {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 1rem;
+  margin-top: 1.5rem;
+}
+
+.media-form {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  padding: 0.85rem;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--paper);
+}
+
+.media-form label {
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.manage-copies {
+  margin-top: 1.5rem;
+}
+
+.copy-edit-list {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: grid;
+  gap: 0.5rem;
+}
+
+.copy-row {
+  padding: 0.65rem;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--paper);
+}
+
+.copy-fields {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.65rem;
+}
+
+.copy-fields input:not([type='checkbox']) {
+  flex: 1 1 180px;
+  padding: 0.4rem 0.55rem;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--card);
+  color: var(--ink);
+  font: inherit;
+}
+
+.copy-available {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-size: 0.8rem;
+  color: var(--muted);
+  text-transform: none;
+  letter-spacing: 0;
+}
+
+.edit-book .add-copy-form {
+  margin-top: 0.9rem;
+  grid-template-columns: 1fr auto;
+  align-items: end;
+}
+
+@media (max-width: 620px) {
+  .detail-header {
+    grid-template-columns: 1fr;
   }
 }

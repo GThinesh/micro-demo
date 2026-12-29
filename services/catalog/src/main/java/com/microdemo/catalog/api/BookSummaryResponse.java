@@ -10,6 +10,7 @@ public record BookSummaryResponse(
         String author,
         String isbn,
         String subject,
+        String coverUrl,
         int totalCopies,
         int availableCopies) {
 
@@ -20,6 +21,7 @@ public record BookSummaryResponse(
                 book.getAuthor(),
                 book.getIsbn(),
                 book.getSubject(),
+                BookMediaPaths.coverUrl(book),
                 book.totalCopies(),
                 (int) book.availableCopies());
     }

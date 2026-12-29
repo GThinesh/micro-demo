@@ -1,9 +1,12 @@
 import { useQuery } from '@tanstack/react-query';
 import { fetchBook } from '../api';
 import { availabilityLabel } from '../availability';
+import { useAuth } from '../auth-context';
+import { EditBookPanel } from '../components/EditBookPanel';
 import { navigate } from '../navigation';
 
 export function BookDetailPage({ id }: { id: string }) {
+  const { canManageCatalog } = useAuth();
   const { data: book, error } = useQuery({
     queryKey: ['book', id],
     queryFn: () => fetchBook(id),
@@ -27,10 +30,29 @@ export function BookDetailPage({ id }: { id: string }) {
 
       {book && (
         <article className="detail">
-          <p className="eyebrow">{book.subject}</p>
-          <h1>{book.title}</h1>
-          <p className="author">{book.author}</p>
-          {book.description && <p className="description">{book.description}</p>}
+          <div className="detail-header">
+            {book.coverUrl && (
+              <img
+                className="book-cover"
+                data-testid="book-cover"
+                src={book.coverUrl}
+                alt={`Cover of ${book.title}`}
+              />
+            )}
+            <div className="detail-heading">
+              <p className="eyebrow">{book.subject}</p>
+              <h1>{book.title}</h1>
+              <p className="author">{book.author}</p>
+              {book.description && <p className="description">{book.description}</p>}
+              {book.ebookUrl && (
+                <p className="ebook-link">
+                  <a data-testid="ebook-link" href={book.ebookUrl}>
+                    Download e-book
+                  </a>
+                </p>
+              )}
+            </div>
+          </div>
 
           <dl className="facts">
             <div>
@@ -52,7 +74,7 @@ export function BookDetailPage({ id }: { id: string }) {
             ) : (
               <ul>
                 {book.copies.map((copy) => (
-                  <li key={copy.id}>
+                  <li key={copy.id} data-testid={`copy-${copy.barcode}`}>
                     <code>{copy.barcode}</code>
                     <span className={copy.available ? 'badge in' : 'badge out'}>
                       {copy.available ? 'Available' : 'On loan'}
@@ -62,6 +84,8 @@ export function BookDetailPage({ id }: { id: string }) {
               </ul>
             )}
           </section>
+
+          {canManageCatalog && <EditBookPanel book={book} />}
         </article>
       )}
     </main>

@@ -20,6 +20,7 @@ function BookCards({ books }: { books: BookSummary[] }) {
               navigate(`/books/${book.id}`);
             }}
           >
+            {book.coverUrl && <img className="card-cover" src={book.coverUrl} alt="" aria-hidden="true" />}
             <span className="subject">{book.subject}</span>
             <h2>{book.title}</h2>
             <p className="author">{book.author}</p>

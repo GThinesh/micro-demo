@@ -4,6 +4,8 @@ export interface BookSummary {
   author: string;
   isbn: string;
   subject: string;
+  coverUrl?: string | null;
+  ebookUrl?: string | null;
   totalCopies: number;
   availableCopies: number;
 }

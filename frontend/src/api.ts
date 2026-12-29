@@ -1,5 +1,5 @@
 import { accessToken } from './auth';
-import type { BookDetail, BookSummary, Member, SearchResponse } from './types';
+import type { BookDetail, BookSummary, Copy, Member, SearchResponse } from './types';
 
 const BASE = '/api/catalog';
 const SEARCH_BASE = '/api/search';
@@ -63,19 +63,66 @@ export interface CreateBookInput {
 }
 
 export async function createBook(input: CreateBookInput): Promise<BookDetail> {
+  return authJsonMutation<BookDetail>(`${BASE}/books`, 'POST', input);
+}
+
+export async function updateBook(id: string, input: CreateBookInput): Promise<BookDetail> {
+  return authJsonMutation<BookDetail>(`${BASE}/books/${encodeURIComponent(id)}`, 'PUT', input);
+}
+
+async function authJsonMutation<T>(url: string, method: string, body: unknown): Promise<T> {
   const authHeaders = await authorizationHeader();
-  const response = await fetch(`${BASE}/books`, {
-    method: 'POST',
+  const response = await fetch(url, {
+    method,
     headers: {
       'Content-Type': 'application/json',
       ...authHeaders,
     },
-    body: JSON.stringify(input),
+    body: JSON.stringify(body),
+  });
+  if (!response.ok) {
+    throw new Error(await errorMessage(response));
+  }
+  return response.json() as Promise<T>;
+}
+
+export async function addCopy(bookId: string, barcode: string): Promise<Copy> {
+  return authJsonMutation<Copy>(`${BASE}/books/${encodeURIComponent(bookId)}/copies`, 'POST', { barcode });
+}
+
+export async function updateCopy(
+  bookId: string,
+  copyId: string,
+  input: { barcode: string; available: boolean },
+): Promise<Copy> {
+  return authJsonMutation<Copy>(
+    `${BASE}/books/${encodeURIComponent(bookId)}/copies/${encodeURIComponent(copyId)}`,
+    'PUT',
+    input,
+  );
+}
+
+async function uploadMedia(bookId: string, kind: 'cover' | 'ebook', file: File): Promise<BookDetail> {
+  const authHeaders = await authorizationHeader();
+  const body = new FormData();
+  body.append('file', file);
+  const response = await fetch(`${BASE}/books/${encodeURIComponent(bookId)}/${kind}`, {
+    method: 'PUT',
+    headers: authHeaders,
+    body,
   });
   if (!response.ok) {
     throw new Error(await errorMessage(response));
   }
   return response.json() as Promise<BookDetail>;
+}
+
+export function uploadCover(bookId: string, file: File): Promise<BookDetail> {
+  return uploadMedia(bookId, 'cover', file);
+}
+
+export function uploadEbook(bookId: string, file: File): Promise<BookDetail> {
+  return uploadMedia(bookId, 'ebook', file);
 }
 
 async function authGetJson<T>(url: string): Promise<T> {

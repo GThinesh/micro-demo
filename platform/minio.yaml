@@ -1,0 +1,97 @@
+# Single-node MinIO object storage for Catalog cover images and e-books.
+# Runs in the dev namespace (ambient mesh + waypoint, so Catalog reaches it over
+# mTLS) with data on a 1 GiB PVC at /bitnami/minio/data. Memory is capped at
+# 256 MiB. Root credentials are generated on first up/deploy into the
+# minio-credentials Secret. The catalog-media bucket is created idempotently at
+# startup via MINIO_DEFAULT_BUCKETS (and verified by Catalog's S3 client).
+# Image note: official minio/minio images are no longer published on Docker Hub
+# or Quay (as of late 2025), so the pinned Bitnami legacy MinIO 2025.4.22 image
+# is used. The console port 9001 stays cluster-internal; only API port 9000 is
+# exposed through the minio Service.
+apiVersion: v1
+kind: Service
+metadata:
+  name: minio
+  namespace: dev
+  labels:
+    app: minio
+spec:
+  selector:
+    app: minio
+  ports:
+    - name: http
+      port: 9000
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: minio
+  namespace: dev
+  labels:
+    app: minio
+spec:
+  serviceName: minio
+  replicas: 1
+  selector:
+    matchLabels:
+      app: minio
+  template:
+    metadata:
+      labels:
+        app: minio
+    spec:
+      containers:
+        - name: minio
+          image: docker.io/bitnamilegacy/minio:2025.4.22
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 9000
+            - name: console
+              containerPort: 9001
+          env:
+            - name: MINIO_ROOT_USER
+              valueFrom:
+                secretKeyRef:
+                  name: minio-credentials
+                  key: MINIO_ROOT_USER
+            - name: MINIO_ROOT_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: minio-credentials
+                  key: MINIO_ROOT_PASSWORD
+            - name: MINIO_DEFAULT_BUCKETS
+              value: catalog-media
+          readinessProbe:
+            httpGet:
+              path: /minio/health/live
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 5
+            failureThreshold: 24
+          livenessProbe:
+            httpGet:
+              path: /minio/health/live
+              port: http
+            initialDelaySeconds: 20
+            periodSeconds: 10
+            failureThreshold: 6
+          resources:
+            requests:
+              cpu: 50m
+              memory: 96Mi
+            limits:
+              cpu: 500m
+              memory: 256Mi
+          volumeMounts:
+            - name: data
+              mountPath: /bitnami/minio/data
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        resources:
+          requests:
+            storage: 1Gi

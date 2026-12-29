@@ -35,11 +35,21 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 import org.testcontainers.redpanda.RedpandaContainer;
 import org.testcontainers.utility.DockerImageName;
+import software.amazon.awssdk.auth.credentials.AwsBasicCredentials;
+import software.amazon.awssdk.auth.credentials.StaticCredentialsProvider;
+import software.amazon.awssdk.core.ResponseBytes;
+import software.amazon.awssdk.core.sync.ResponseTransformer;
+import software.amazon.awssdk.http.urlconnection.UrlConnectionHttpClient;
+import software.amazon.awssdk.regions.Region;
+import software.amazon.awssdk.services.s3.S3Client;
+import software.amazon.awssdk.services.s3.model.GetObjectRequest;
+import software.amazon.awssdk.services.s3.model.GetObjectResponse;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.node.ArrayNode;
 import tools.jackson.databind.node.ObjectNode;
 
+import java.io.ByteArrayOutputStream;
 import java.io.OutputStream;
 import java.math.BigInteger;
 import java.net.InetSocketAddress;
@@ -77,6 +87,15 @@ class CatalogApiIntegrationTest {
     private static final String LIBRARY_BOOK_ID = "44444444-4444-4444-4444-444444444444";
     private static final String TEST_ISSUER = "http://localhost:8000/auth/realms/library";
     private static final String TEST_KEY_ID = "catalog-test-signing-key";
+    private static final String MINIO_USER = "minio";
+    private static final String MINIO_PASSWORD = "minio-test-secret";
+    private static final String MINIO_BUCKET = "catalog-media";
+    private static final byte[] COVER_PNG = Base64.getDecoder().decode(
+            "iVBORw0KGgoAAAANSUhEUgAAADwAAABaCAIAAABrM6JiAAAAb0lEQVR4nO3OQQ3AMAwAsSAagTEs6nLYJzfJkgF4zvv8zqwPpMOkpaUDpKWlA6SlpQOkpaUDpKWlA6SlpQOkpaUDpKWlA6SlpQOkpaUDpKWlA6SlpQOkpaUDpKWlA6SlpQOkpaUDpKWlA2Z98CF9ARrhBvU7LEjlAAAAAElFTkSuQmCC");
+    private static final byte[] COVER_PNG_2 = Base64.getDecoder().decode(
+            "iVBORw0KGgoAAAANSUhEUgAAAAQAAAABCAIAAAB2XpiaAAAADUlEQVR4nGPQz3aFIwAWWwN9G6cg7QAAAABJRU5ErkJggg==");
+    private static final byte[] EBOOK_PDF = Base64.getDecoder().decode(
+            "JVBERi0xLjQKMSAwIG9iajw8L1R5cGUvQ2F0YWxvZy9QYWdlcyAyIDAgUj4+ZW5kb2JqCjIgMCBvYmo8PC9UeXBlL1BhZ2VzL0tpZHNbMyAwIFJdL0NvdW50IDE+PmVuZG9iagozIDAgb2JqPDwvVHlwZS9QYWdlL1BhcmVudCAyIDAgUi9NZWRpYUJveFswIDAgMjAwIDIwMF0+PmVuZG9iagp0cmFpbGVyPDwvUm9vdCAxIDAgUj4+CiUlRU9GCg==");
 
     private static final KeyPair SIGNING_KEYS = generateRsaKeyPair();
     private static final KeyPair UNTRUSTED_KEYS = generateRsaKeyPair();
@@ -103,6 +122,16 @@ class CatalogApiIntegrationTest {
             .withExposedPorts(6379)
             .waitingFor(Wait.forLogMessage(".*Ready to accept connections.*", 1));
 
+    @Container
+    static final GenericContainer<?> MINIO = new GenericContainer<>(
+            DockerImageName.parse("docker.io/bitnamilegacy/minio:2025.4.22"))
+            .withExposedPorts(9000)
+            .withEnv("MINIO_ROOT_USER", MINIO_USER)
+            .withEnv("MINIO_ROOT_PASSWORD", MINIO_PASSWORD)
+            .withEnv("MINIO_DEFAULT_BUCKETS", MINIO_BUCKET)
+            .waitingFor(Wait.forHttp("/minio/health/live").forPort(9000)
+                    .withStartupTimeout(Duration.ofSeconds(120)));
+
     @DynamicPropertySource
     static void datasource(DynamicPropertyRegistry registry) {
         registry.add("spring.datasource.url", POSTGRES::getJdbcUrl);
@@ -115,6 +144,11 @@ class CatalogApiIntegrationTest {
         registry.add("catalog.events.kafka-bootstrap-servers", CatalogApiIntegrationTest::bootstrapServers);
         registry.add("catalog.events.schema-registry-url", REDPANDA::getSchemaRegistryAddress);
         registry.add("catalog.outbox.poll-interval-ms", () -> "200");
+        registry.add("catalog.s3.endpoint", () -> "http://" + MINIO.getHost() + ":" + MINIO.getMappedPort(9000));
+        registry.add("catalog.s3.access-key", () -> MINIO_USER);
+        registry.add("catalog.s3.secret-key", () -> MINIO_PASSWORD);
+        registry.add("catalog.s3.bucket", () -> MINIO_BUCKET);
+        registry.add("catalog.s3.region", () -> "us-east-1");
     }
 
     @LocalServerPort
@@ -168,6 +202,48 @@ class CatalogApiIntegrationTest {
 
     private JsonNode parse(HttpResponse<String> response) throws Exception {
         return json.readTree(response.body());
+    }
+
+    private HttpResponse<byte[]> getBytes(String path) throws Exception {
+        return http.send(HttpRequest.newBuilder(uri(path)).GET().build(),
+                HttpResponse.BodyHandlers.ofByteArray());
+    }
+
+    private HttpResponse<byte[]> upload(String path, String partName, String filename, String contentType,
+                                        byte[] data, String bearerToken) throws Exception {
+        String boundary = "----catalog-test-" + UUID.randomUUID();
+        ByteArrayOutputStream body = new ByteArrayOutputStream();
+        body.write(("--" + boundary + "\r\n"
+                + "Content-Disposition: form-data; name=\"" + partName + "\"; filename=\"" + filename + "\"\r\n"
+                + "Content-Type: " + contentType + "\r\n\r\n").getBytes(StandardCharsets.UTF_8));
+        body.write(data);
+        body.write(("\r\n--" + boundary + "--\r\n").getBytes(StandardCharsets.UTF_8));
+        HttpRequest.Builder builder = HttpRequest.newBuilder(uri(path))
+                .header("Content-Type", "multipart/form-data; boundary=" + boundary)
+                .PUT(HttpRequest.BodyPublishers.ofByteArray(body.toByteArray()));
+        if (bearerToken != null) {
+            builder.header("Authorization", "Bearer " + bearerToken);
+        }
+        return http.send(builder.build(), HttpResponse.BodyHandlers.ofByteArray());
+    }
+
+    private S3Client minioClient() {
+        return S3Client.builder()
+                .endpointOverride(URI.create("http://" + MINIO.getHost() + ":" + MINIO.getMappedPort(9000)))
+                .region(Region.US_EAST_1)
+                .credentialsProvider(StaticCredentialsProvider.create(
+                        AwsBasicCredentials.create(MINIO_USER, MINIO_PASSWORD)))
+                .forcePathStyle(true)
+                .httpClientBuilder(UrlConnectionHttpClient.builder())
+                .build();
+    }
+
+    private String createBookForMedia(String isbn, String title) throws Exception {
+        HttpResponse<String> created = send("POST", "/books", """
+                {"title":"%s","author":"Media Author","isbn":"%s","subject":"Storage"}
+                """.formatted(title, isbn), LIBRARIAN_TOKEN);
+        assertThat(created.statusCode()).isEqualTo(201);
+        return parse(created).path("id").asText();
     }
 
     @Test
@@ -260,6 +336,148 @@ class CatalogApiIntegrationTest {
         JsonNode listed = parse(get("/books"));
         assertThat(findBook(listed, "Domain-Driven Design (Blue Book)").path("author").asText())
                 .isEqualTo("Eric Evans");
+    }
+
+    @Test
+    void storesCoverAndEbookInMinioThroughS3AndServesThemThroughCatalog() throws Exception {
+        String bookId = createBookForMedia(isbn13(951), "Media Storage One");
+        String coverPath = "/books/" + bookId + "/cover";
+        String ebookPath = "/books/" + bookId + "/ebook";
+
+        JsonNode created = parse(get("/books/" + bookId));
+        assertThat(created.path("coverUrl").isNull()).isTrue();
+        assertThat(created.path("ebookUrl").isNull()).isTrue();
+
+        // Prime the detail and list caches before the upload to prove invalidation.
+        assertThat(findBook(parse(get("/books")), "Media Storage One").path("coverUrl").isNull()).isTrue();
+
+        HttpResponse<byte[]> coverUpload = upload(coverPath, "file", "cover.png", "image/png", COVER_PNG, LIBRARIAN_TOKEN);
+        assertThat(coverUpload.statusCode()).isEqualTo(200);
+        JsonNode afterCover = json.readTree(coverUpload.body());
+        String coverUrl = "/api/catalog/books/" + bookId + "/cover";
+        assertThat(afterCover.path("coverUrl").asText()).isEqualTo(coverUrl);
+        assertThat(afterCover.path("ebookUrl").isNull()).isTrue();
+        assertThat(afterCover.path("title").asText()).isEqualTo("Media Storage One");
+
+        String coverKey = jdbc.sql("SELECT cover_object_key FROM books WHERE id = :id")
+                .param("id", UUID.fromString(bookId)).query(String.class).single();
+        assertThat(coverKey).startsWith("books/" + bookId + "/cover-").endsWith(".png");
+
+        try (S3Client s3 = minioClient()) {
+            ResponseBytes<GetObjectResponse> stored = s3.getObject(
+                    GetObjectRequest.builder().bucket(MINIO_BUCKET).key(coverKey).build(),
+                    ResponseTransformer.toBytes());
+            assertThat(stored.asByteArray()).isEqualTo(COVER_PNG);
+            assertThat(stored.response().contentType()).isEqualTo("image/png");
+        }
+
+        // Cover upload invalidates detail + list caches.
+        assertThat(parse(get("/books/" + bookId)).path("coverUrl").asText()).isEqualTo(coverUrl);
+        assertThat(findBook(parse(get("/books")), "Media Storage One").path("coverUrl").asText())
+                .isEqualTo(coverUrl);
+
+        HttpResponse<byte[]> coverBytes = getBytes(coverPath);
+        assertThat(coverBytes.statusCode()).isEqualTo(200);
+        assertThat(coverBytes.headers().firstValue("Content-Type").orElse("")).startsWith("image/png");
+        assertThat(coverBytes.body()).isEqualTo(COVER_PNG);
+
+        HttpResponse<byte[]> ebookUpload = upload(ebookPath, "file", "ebook.pdf", "application/pdf",
+                EBOOK_PDF, LIBRARIAN_TOKEN);
+        assertThat(ebookUpload.statusCode()).isEqualTo(200);
+        JsonNode afterEbook = json.readTree(ebookUpload.body());
+        String ebookUrl = "/api/catalog/books/" + bookId + "/ebook";
+        assertThat(afterEbook.path("ebookUrl").asText()).isEqualTo(ebookUrl);
+        assertThat(afterEbook.path("coverUrl").asText()).isEqualTo(coverUrl);
+
+        String ebookKey = jdbc.sql("SELECT ebook_object_key FROM books WHERE id = :id")
+                .param("id", UUID.fromString(bookId)).query(String.class).single();
+        assertThat(ebookKey).startsWith("books/" + bookId + "/ebook-").endsWith(".pdf");
+
+        try (S3Client s3 = minioClient()) {
+            ResponseBytes<GetObjectResponse> stored = s3.getObject(
+                    GetObjectRequest.builder().bucket(MINIO_BUCKET).key(ebookKey).build(),
+                    ResponseTransformer.toBytes());
+            assertThat(stored.asByteArray()).isEqualTo(EBOOK_PDF);
+            assertThat(stored.response().contentType()).isEqualTo("application/pdf");
+        }
+
+        HttpResponse<byte[]> ebookBytes = getBytes(ebookPath);
+        assertThat(ebookBytes.statusCode()).isEqualTo(200);
+        assertThat(ebookBytes.headers().firstValue("Content-Type").orElse("")).startsWith("application/pdf");
+        assertThat(ebookBytes.body()).isEqualTo(EBOOK_PDF);
+
+        // Replacing the cover stores a new object and removes the old one.
+        HttpResponse<byte[]> replaced = upload(coverPath, "file", "cover.png", "image/png", COVER_PNG_2, LIBRARIAN_TOKEN);
+        assertThat(replaced.statusCode()).isEqualTo(200);
+        String newCoverKey = jdbc.sql("SELECT cover_object_key FROM books WHERE id = :id")
+                .param("id", UUID.fromString(bookId)).query(String.class).single();
+        assertThat(newCoverKey).isNotEqualTo(coverKey);
+        assertThat(getBytes(coverPath).body()).isEqualTo(COVER_PNG_2);
+        try (S3Client s3 = minioClient()) {
+            assertThatThrownBy(() -> s3.headObject(builder -> builder.bucket(MINIO_BUCKET).key(coverKey)))
+                    .isInstanceOf(software.amazon.awssdk.services.s3.model.S3Exception.class);
+        }
+
+        JsonNode finalDetail = parse(get("/books/" + bookId));
+        assertThat(finalDetail.path("coverUrl").asText()).isEqualTo(coverUrl);
+        assertThat(finalDetail.path("ebookUrl").asText()).isEqualTo(ebookUrl);
+        assertThat(getBytes(ebookPath).body()).isEqualTo(EBOOK_PDF);
+    }
+
+    @Test
+    void rejectsInvalidMediaUploadsWithClientErrors() throws Exception {
+        String bookId = createBookForMedia(isbn13(952), "Media Validation");
+        String coverPath = "/books/" + bookId + "/cover";
+        String ebookPath = "/books/" + bookId + "/ebook";
+
+        assertThat(getBytes(coverPath).statusCode()).isEqualTo(404);
+        assertThat(getBytes(ebookPath).statusCode()).isEqualTo(404);
+
+        HttpResponse<byte[]> wrongCoverType = upload(coverPath, "file", "cover.txt", "text/plain", "hello".getBytes(), LIBRARIAN_TOKEN);
+        assertThat(wrongCoverType.statusCode()).isEqualTo(415);
+        HttpResponse<byte[]> wrongEbookType = upload(ebookPath, "file", "ebook.png", "image/png", COVER_PNG, LIBRARIAN_TOKEN);
+        assertThat(wrongEbookType.statusCode()).isEqualTo(415);
+
+        byte[] tooBigCover = new byte[2 * 1024 * 1024 + 1];
+        HttpResponse<byte[]> oversizedCover = upload(coverPath, "file", "cover.png", "image/png", tooBigCover, LIBRARIAN_TOKEN);
+        assertThat(oversizedCover.statusCode()).isEqualTo(413);
+        byte[] tooBigEbook = new byte[10 * 1024 * 1024 + 1];
+        HttpResponse<byte[]> oversizedEbook = upload(ebookPath, "file", "ebook.pdf", "application/pdf", tooBigEbook, LIBRARIAN_TOKEN);
+        assertThat(oversizedEbook.statusCode()).isEqualTo(413);
+
+        HttpResponse<byte[]> emptyCover = upload(coverPath, "file", "cover.png", "image/png", new byte[0], LIBRARIAN_TOKEN);
+        assertThat(emptyCover.statusCode()).isEqualTo(400);
+
+        HttpResponse<String> jsonUpload = send("PUT", coverPath, "{}", LIBRARIAN_TOKEN);
+        assertThat(jsonUpload.statusCode()).isEqualTo(415);
+
+        HttpResponse<byte[]> missingPart = upload(coverPath, "wrong", "cover.png", "image/png", COVER_PNG, LIBRARIAN_TOKEN);
+        assertThat(missingPart.statusCode()).isEqualTo(400);
+
+        HttpResponse<byte[]> missingBook = upload("/books/" + UUID.randomUUID() + "/cover", "file", "cover.png",
+                "image/png", COVER_PNG, LIBRARIAN_TOKEN);
+        assertThat(missingBook.statusCode()).isEqualTo(404);
+    }
+
+    @Test
+    void mediaUploadsRequireLibrarianOrAdminRoleWhileReadsArePublic() throws Exception {
+        String bookId = createBookForMedia(isbn13(953), "Media Roles");
+        String coverPath = "/books/" + bookId + "/cover";
+        String ebookPath = "/books/" + bookId + "/ebook";
+
+        assertThat(upload(coverPath, "file", "cover.png", "image/png", COVER_PNG, null).statusCode())
+                .isEqualTo(401);
+        assertThat(upload(coverPath, "file", "cover.png", "image/png", COVER_PNG, MEMBER_TOKEN).statusCode())
+                .isEqualTo(403);
+        assertThat(upload(ebookPath, "file", "ebook.pdf", "application/pdf", EBOOK_PDF, MEMBER_TOKEN).statusCode())
+                .isEqualTo(403);
+        assertThat(upload(coverPath, "file", "cover.png", "image/png", COVER_PNG, ADMIN_TOKEN).statusCode())
+                .isEqualTo(200);
+        assertThat(upload(ebookPath, "file", "ebook.pdf", "application/pdf", EBOOK_PDF, LIBRARIAN_TOKEN).statusCode())
+                .isEqualTo(200);
+
+        assertThat(getBytes(coverPath).statusCode()).isEqualTo(200);
+        assertThat(getBytes(ebookPath).statusCode()).isEqualTo(200);
     }
 
     @Test

@@ -106,6 +106,9 @@ ensure_secret meilisearch-master-key \
   --from-literal=MEILI_MASTER_KEY="$(random_password)"
 ensure_secret partner-api \
   --from-literal=API_KEY="$(random_password)"
+ensure_secret minio-credentials \
+  --from-literal=MINIO_ROOT_USER=minio \
+  --from-literal=MINIO_ROOT_PASSWORD="$(random_password)"
 
 echo "deploy: building and pushing images (tag ${TAG})"
 podman build -q -t "${IMAGE_BASE}/catalog:${TAG}" -f services/catalog/Dockerfile services/catalog
@@ -152,6 +155,10 @@ kubectl -n dev rollout status statefulset/meilisearch --timeout=240s
 echo "deploy: applying Redis cache"
 kubectl apply -f platform/redis.yaml
 kubectl -n dev rollout status deployment/redis --timeout=120s
+
+echo "deploy: applying MinIO object storage"
+kubectl apply -f platform/minio.yaml
+kubectl -n dev rollout status statefulset/minio --timeout=240s
 
 echo "deploy: applying Vault dev server and seeding Transit key/policy/token"
 kubectl apply -f platform/vault.yaml

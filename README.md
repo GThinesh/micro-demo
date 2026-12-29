@@ -66,7 +66,7 @@ Then:
 
 ```bash
 make up      # kind cluster, local registry on 127.0.0.1:5001, dev/staging/prod namespaces, Istio ambient mesh + waypoint, Kong (DB-less)
-make smoke   # checks namespaces, Istio ambient/waypoint, Kong probe route (http://localhost:8000/probe), registry push + in-cluster pull
+make smoke   # checks namespaces, Istio ambient/waypoint, Vault/Redis/Meilisearch/MinIO readiness, Kong probe route (http://localhost:8000/probe), registry push + in-cluster pull
 make down    # removes the cluster and local registry
 ```
 
@@ -84,7 +84,7 @@ systemctl --user enable --now podman.socket
 ```bash
 make build          # package the catalog, search and members jars (Java 25) and build the SPA (pnpm)
 make deploy         # build images, push to the local registry, roll Postgres + Redpanda + Meilisearch + Redis + Vault + catalog + search + members + frontend + Kong routes into dev
-make test-catalog   # unit + Testcontainers integration tests (Postgres + Redpanda + Redis, run in WSL)
+make test-catalog   # unit + Testcontainers integration tests (Postgres + Redpanda + Redis + MinIO, run in WSL)
 make test-search    # search unit + Testcontainers integration tests (Postgres + Redpanda + Meilisearch, run in WSL)
 make test-members   # members unit + Testcontainers integration tests (Postgres + Redpanda + Vault, run in WSL)
 make test-services  # run catalog, search and members test suites
@@ -105,6 +105,8 @@ Host URLs through Kong:
 | `http://localhost:8000/api/catalog/books` | Catalog REST API (public reads; writes need a librarian/admin bearer token) |
 | `http://localhost:8000/api/catalog/v3/api-docs` | OpenAPI 3.1 document |
 | `http://localhost:8000/api/catalog/swagger-ui/index.html` | Swagger UI |
+| `http://localhost:8000/api/catalog/books/{id}/cover` | Book cover image bytes (`PUT` multipart upload requires librarian/admin; `GET` is public) |
+| `http://localhost:8000/api/catalog/books/{id}/ebook` | E-book file bytes (`PUT` multipart upload requires librarian/admin; `GET` is public) |
 | `http://localhost:8000/api/catalog/actuator/health/readiness` | Readiness probe |
 | `http://localhost:8000/api/catalog/actuator/metrics/catalog.cache.gets?tag=result:hit` | Catalog cache hit/miss counters (`result=hit` or `result=miss`, plus `catalog.cache.errors`) |
 | `http://localhost:8000/api/search/books?q=clean` | Search API (public reads; returns best matches by title, author and subject) |
@@ -258,6 +260,15 @@ Current full demo stack measured with `podman stats --no-stream` (Kong, probe, K
 | WSL used (`free -h`) | ~3.6 GiB |
 
 Inside the kind node (`crictl stats`), Redpanda's container working set is ~86 MB against its 512 MiB limit (`--memory 384M`). The kind node container includes all application pods and container-image page cache; before mesh installation the same stack measured ~2.9 GB. The full stack remains well inside the 10 GB WSL memory limit.
+
+## MinIO object storage: covers, e-books and librarian catalog UI
+
+`make deploy` applies [`platform/minio.yaml`](platform/minio.yaml): a single-node MinIO 2025.4.22 StatefulSet in the `dev` namespace (ambient mesh + waypoint, so Catalog reaches it over mTLS) with a 1 GiB PVC at `/bitnami/minio/data`, API Service `minio:9000`, and a 256 MiB container limit (`requests` 96 MiB). The console port 9001 stays cluster-internal. Root credentials (`MINIO_ROOT_USER`/`MINIO_ROOT_PASSWORD`) are generated on first `make up`/`make deploy` into the `minio-credentials` Secret; no credentials are committed. The `catalog-media` bucket is created idempotently at startup by `MINIO_DEFAULT_BUCKETS` and verified/created by Catalog's S3 client as a fallback. Image note: official `minio/minio` images are no longer published on Docker Hub or Quay (verified 2026-12-29), so the pinned `docker.io/bitnamilegacy/minio:2025.4.22` image is used; it runs as non-root in the same namespace/mesh. `scripts/platform-up.sh` creates the secret and applies MinIO, `scripts/deploy-wsl.sh` reuses/creates the secret and waits for the MinIO rollout before Catalog, `scripts/platform-smoke.sh` checks MinIO readiness, and `tests/platform_test.sh` covers the script wiring.
+
+- **Catalog S3 integration:** Catalog uses AWS SDK for Java v2 `software.amazon.awssdk:s3` 2.61.7 with `url-connection-client`, path-style access, endpoint override `${S3_ENDPOINT:}` (`http://minio:9000` in `services/catalog/k8s/catalog.yaml`), region `${S3_REGION:us-east-1}`, and credentials/bucket from `S3_ACCESS_KEY`, `S3_SECRET_KEY` (read from the `minio-credentials` Secret) and `S3_BUCKET` (`catalog-media`). `S3MediaStorage` implements the `MediaStorage` interface; when S3 env is absent (local dev/tests without MinIO), `MediaStorageConfig` injects `UnavailableMediaStorage` so metadata/read endpoints still work while media operations return a `503 Service Unavailable` `ProblemDetail` instead of crashing startup. Flyway `V4__add_media_object_keys.sql` adds nullable `cover_object_key` and `ebook_object_key` columns to `books`. Objects are stored at `books/{bookId}/cover-{uuid}.{ext}` and `books/{bookId}/ebook-{uuid}.{ext}` with their Content-Type; replacing a cover/e-book stores a new key and deletes the old object after the DB transaction commits.
+- **REST API (all under `/api/catalog`):** `PUT /books/{id}/cover` (multipart part `file`) and `PUT /books/{id}/ebook` require a `librarian`/`admin` bearer token (401 anonymous, 403 member) and return the updated `BookDetailResponse`. Cover uploads accept `image/png`, `image/jpeg` or `image/webp` up to 2 MB; e-book uploads accept `application/pdf` or `application/epub+zip` up to 10 MB. Wrong content types return `415`, oversized files `413`, and empty/missing parts `400`; service-level errors return `503` `ProblemDetail`. `GET /books/{id}/cover` and `GET /books/{id}/ebook` are public, consistent with public catalog reads (no DRM/access control in this demo), return the stored bytes with the original Content-Type and `Cache-Control: no-cache`, and return `404` when the book has no object. `BookDetailResponse` carries `coverUrl`/`ebookUrl` and `BookSummaryResponse` carries `coverUrl` (both `null` when absent), pointing at `/api/catalog/books/{id}/cover` and `/api/catalog/books/{id}/ebook`. Cover/e-book writes invalidate both the detail and list Redis cache entries after commit so URLs appear immediately. Kong routes are unchanged: multipart `PUT` travels through the existing JWT-protected `catalog-api-write` route, reads through `catalog-api-read`.
+- **SPA:** the Book detail page shows the cover image (`data-testid="book-cover"`) when `coverUrl` is present and a "Download e-book" link when `ebookUrl` is present; catalog cards show cover thumbnails when available. Signed-in librarians/admins get a "Manage this book" panel on the detail page to edit title/author/ISBN/subject/description, add copies, edit a copy's barcode and toggle availability (`PUT /books/{id}/copies/{copyId}`), upload/replace a cover image, and upload/replace an e-book. Members and anonymous visitors see the cover and e-book link but never the management panel.
+- **Tests:** `make test-catalog` starts MinIO with Testcontainers `GenericContainer` (pinned `docker.io/bitnamilegacy/minio:2025.4.22`, health `/minio/health/live`, bucket env) because `org.testcontainers:testcontainers-minio` 2.0.5 is not published on Maven Central. `CatalogApiIntegrationTest` proves cover/e-book upload through the HTTP API, direct S3 API inspection of the stored bytes/content type and DB object keys, public retrieval bytes/headers, replacement deleting the old object, `400/413/415/404` validation, 401/403 role rules, and Redis detail+list cache invalidation; `MediaStorageFallbackTest` proves the no-S3 fallback maps to `503`. `frontend/e2e/media.spec.ts` signs in as librarian, creates and edits a book, adds a copy and marks it on loan, uploads a generated PNG cover and minimal PDF e-book through the UI, then verifies anonymous and signed-in member views show the cover (`naturalWidth > 0`) and downloadable e-book with no management panel. Playwright runs with `workers: 1` so the existing Kong 10 req/s rate-limit burst journey cannot throttle other journeys sharing the same IP bucket. JaCoCo line coverage is 85.7% (>= 80%).
 
 ## Members service: Vault Transit PII envelope encryption
 

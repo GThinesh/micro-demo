@@ -26,8 +26,8 @@ jobs:
           java-version: "25"
           cache: maven
 
-      - name: Test ${{ matrix.service }} (unit + Testcontainers, JaCoCo >= 80%)
-        run: mvn -B -f services/pom.xml -pl ${{ matrix.service }} -am test
+      - name: Package ${{ matrix.service }} (unit + Testcontainers, JaCoCo >= 80%, boot jar)
+        run: mvn -B -f services/pom.xml -pl ${{ matrix.service }} -am package
 
       - name: Resolve image owner
         id: image

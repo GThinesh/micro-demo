@@ -123,6 +123,10 @@ echo "deploy: applying Meilisearch search read model"
 kubectl apply -f platform/meilisearch.yaml
 kubectl -n dev rollout status statefulset/meilisearch --timeout=240s
 
+echo "deploy: applying Redis cache"
+kubectl apply -f platform/redis.yaml
+kubectl -n dev rollout status deployment/redis --timeout=120s
+
 kubectl apply -f services/catalog/k8s/catalog.yaml
 kubectl -n dev set image deployment/catalog catalog="${IMAGE_BASE}/catalog:${TAG}" >/dev/null
 kubectl apply -f services/search/k8s/search.yaml

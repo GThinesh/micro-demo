@@ -130,6 +130,7 @@ if ! kubectl -n dev get secret meilisearch-master-key >/dev/null 2>&1; then
   echo "platform-up: created generated dev secret 'meilisearch-master-key'"
 fi
 kubectl apply -f platform/meilisearch.yaml
+kubectl apply -f platform/redis.yaml
 kubectl apply -f platform/probe.yaml
 kubectl apply -f platform/kong.yaml
 
@@ -142,6 +143,7 @@ done
 kubectl -n dev rollout status deployment/waypoint --timeout=180s
 kubectl -n redpanda rollout status statefulset/redpanda --timeout=240s
 kubectl -n dev rollout status statefulset/meilisearch --timeout=240s
+kubectl -n dev rollout status deployment/redis --timeout=120s
 kubectl -n dev rollout status deployment/probe --timeout=180s
 kubectl -n kong rollout status deployment/kong --timeout=180s
 echo "platform-up: platform ready"

@@ -7,6 +7,7 @@ import com.microdemo.catalog.api.BookSummaryResponse;
 import com.microdemo.catalog.api.CopyResponse;
 import com.microdemo.catalog.api.CreateCopyRequest;
 import com.microdemo.catalog.api.UpdateCopyRequest;
+import com.microdemo.catalog.cache.CatalogCache;
 import com.microdemo.catalog.domain.Book;
 import com.microdemo.catalog.domain.BookDetails;
 import com.microdemo.catalog.domain.Copy;
@@ -17,9 +18,12 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.time.Clock;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 
 @Service
@@ -27,27 +31,41 @@ public class BookService {
 
     private final BookRepository books;
     private final OutboxWriter outbox;
+    private final CatalogCache cache;
     private final Clock clock;
     private final int defaultCopies;
 
-    public BookService(BookRepository books, OutboxWriter outbox, Clock clock,
+    public BookService(BookRepository books, OutboxWriter outbox, CatalogCache cache, Clock clock,
                        @Value("${catalog.default-copies:3}") int defaultCopies) {
         this.books = books;
         this.outbox = outbox;
+        this.cache = cache;
         this.clock = clock;
         this.defaultCopies = defaultCopies;
     }
 
     @Transactional(readOnly = true)
     public List<BookSummaryResponse> listBooks() {
-        return books.findAllByOrderByTitleAsc().stream()
+        Optional<List<BookSummaryResponse>> cached = cache.listBooks();
+        if (cached.isPresent()) {
+            return cached.get();
+        }
+        List<BookSummaryResponse> summaries = books.findAllByOrderByTitleAsc().stream()
                 .map(BookSummaryResponse::from)
                 .toList();
+        cache.putListBooks(summaries);
+        return summaries;
     }
 
     @Transactional(readOnly = true)
     public BookDetailResponse getBook(UUID id) {
-        return BookDetailResponse.from(findBook(id));
+        Optional<BookDetailResponse> cached = cache.bookDetail(id);
+        if (cached.isPresent()) {
+            return cached.get();
+        }
+        BookDetailResponse book = BookDetailResponse.from(findBook(id));
+        cache.putBookDetail(id, book);
+        return book;
     }
 
     @Transactional(readOnly = true)
@@ -67,6 +85,7 @@ public class BookService {
         }
         Book saved = books.save(book);
         outbox.recordBookEvent("book.created", saved);
+        afterCommit(cache::invalidateList);
         return BookDetailResponse.from(saved);
     }
 
@@ -77,6 +96,7 @@ public class BookService {
         ensureIsbnAvailable(details.isbn(), id);
         book.update(details, clock.instant());
         outbox.recordBookEvent("book.updated", book);
+        afterCommit(() -> cache.invalidateBook(id));
         return BookDetailResponse.from(book);
     }
 
@@ -86,6 +106,7 @@ public class BookService {
         Copy copy = book.addCopy(request.barcode().trim());
         books.save(book);
         outbox.recordCopyEvent("copy.created", book, copy);
+        afterCommit(() -> cache.invalidateBook(bookId));
         return CopyResponse.from(copy);
     }
 
@@ -99,7 +120,21 @@ public class BookService {
                         "Copy " + copyId + " not found on book " + bookId));
         copy.update(request.barcode().trim(), request.available());
         outbox.recordCopyEvent("copy.updated", book, copy);
+        afterCommit(() -> cache.invalidateBook(bookId));
         return CopyResponse.from(copy);
+    }
+
+    private static void afterCommit(Runnable action) {
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    action.run();
+                }
+            });
+        } else {
+            action.run();
+        }
     }
 
     private BookDetails details(BookRequest request) {

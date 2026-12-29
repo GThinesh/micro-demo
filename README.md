@@ -84,7 +84,7 @@ systemctl --user enable --now podman.socket
 ```bash
 make build          # package the catalog and search jars (Java 25) and build the SPA (pnpm)
 make deploy         # build images, push to the local registry, roll Postgres + Redpanda + Meilisearch + catalog + search + frontend + Kong routes into dev
-make test-catalog   # unit + Testcontainers integration tests (Postgres + Redpanda, run in WSL)
+make test-catalog   # unit + Testcontainers integration tests (Postgres + Redpanda + Redis, run in WSL)
 make test-search    # search unit + Testcontainers integration tests (Postgres + Redpanda + Meilisearch, run in WSL)
 make test-services  # run both catalog and search test suites
 make test-e2e       # Playwright journeys against the deployed platform
@@ -102,6 +102,7 @@ Host URLs through Kong:
 | `http://localhost:8000/api/catalog/v3/api-docs` | OpenAPI 3.1 document |
 | `http://localhost:8000/api/catalog/swagger-ui/index.html` | Swagger UI |
 | `http://localhost:8000/api/catalog/actuator/health/readiness` | Readiness probe |
+| `http://localhost:8000/api/catalog/actuator/metrics/catalog.cache.gets?tag=result:hit` | Catalog cache hit/miss counters (`result=hit` or `result=miss`, plus `catalog.cache.errors`) |
 | `http://localhost:8000/api/search/books?q=clean` | Search API (public reads; returns best matches by title, author and subject) |
 | `http://localhost:8000/api/search/books/reindex` | Rebuild status (`GET`, public) and trigger (`POST`, librarian/admin bearer token) |
 | `http://localhost:8000/partner/catalog/books` | Partner catalog API (API key required, no user JWT; see [Gateway traffic policies](#gateway-traffic-policies-rate-limiting--partner-api-keys)) |
@@ -207,6 +208,22 @@ The Search bounded context (`services/search`, Spring Boot 4.2.1 / Java 25) buil
 - **Gateway policies:** Kong adds a `search` service (`http://search.dev.svc.cluster.local:8080`) with `search-api-read` (`GET`/`HEAD`/`OPTIONS`) and `search-api-write` (other methods), both under `/api/search`. The read and write routes each have a local per-IP rate limit of 10 requests/second and 600/minute; the write route additionally requires a valid JWT validated by Kong. Static `platform/kong.yaml` and rendered configs stay valid because the renderer only replaces the Keycloak public key and partner API key placeholders.
 - **SPA:** the catalog page has a "Search books" box (debounced TanStack Query call to `/api/search/books?q=…`) that replaces the catalog grid with matching book cards linking to the existing book detail page. Playwright `search.spec.ts` covers finding seeded books by title and author, and a newly API-created book becoming searchable after event lag (polling the API, then searching in the UI and opening the detail page). Search result cards omit availability: event-only `book.created` payloads do not carry Catalog's default copies, while copy events and rebuilds keep copy counts accurate in the API/index.
 - **Tests:** `make test-search` (`scripts/test-search.sh`) runs `SearchApiIntegrationTest` against Testcontainers **PostgreSQL 16.16**, **Redpanda v25.3.18** (with schema registry) and **Meilisearch v1.60.2** (`GenericContainer`, since there is no Testcontainers 2.0 Meilisearch module) plus an in-process Catalog stub and local JWKS server. It covers rebuild progress/relevance/stale document removal, event-driven indexing and updates, duplicate delivery idempotency, lag metric > 0 then catch-up, 401/403 protection, validation, failed rebuild reporting and OpenAPI 3.1; JaCoCo enforces >= 80% line coverage (currently 82.0%).
+
+## Redis cache-aside for Catalog
+
+Catalog reads (`GET /api/catalog/books` and `GET /api/catalog/books/{id}`) are cached in Redis with write invalidation, while PostgreSQL remains the source of truth.
+
+- **Redis deployment:** `platform/redis.yaml` runs pinned `docker.io/library/redis:7.4-alpine` as a single-replica Deployment in the `dev` namespace (ambient mesh + waypoint, so Catalog reaches it over mTLS) with Service `redis:6379`. Storage is an `emptyDir` at `/data` (no persistence: the cache is rebuildable from PostgreSQL and simply repopulates on demand). Memory is capped twice: `--maxmemory 128mb --maxmemory-policy allkeys-lru --save "" --appendonly no`, and a `160Mi` container limit (`requests` 32Mi). Readiness/liveness run `redis-cli ping`. `scripts/platform-up.sh` applies it on bring-up, `scripts/deploy-wsl.sh` applies it and waits for rollout before Catalog, and `scripts/platform-smoke.sh` checks the Deployment is ready.
+- **Cache-aside:** Catalog uses `spring-boot-starter-data-redis` (Lettuce) with `SPRING_DATA_REDIS_HOST=redis`, `SPRING_DATA_REDIS_PORT=6379` and a 60 s TTL (`CATALOG_CACHE_TTL_SECONDS`, `catalog.cache.ttl-seconds`). `CatalogCache` stores JSON under `catalog:books:list` and `catalog:books:detail:<id>` via `StringRedisTemplate` and the application's Jackson 3 mapper. On a miss the service reads PostgreSQL and populates Redis; on a hit it returns the cached JSON without querying the database.
+- **Invalidation:** Book create invalidates the list entry; book update, copy add and copy update invalidate both the detail entry and the list entry after the database transaction commits (`TransactionSynchronization.afterCommit`), so public reads never serve stale data after a write. The Catalog API currently has no DELETE endpoints; if delete is added later it should call the same invalidation helpers.
+- **Metrics:** Micrometer counters are exposed through actuator at `/api/catalog/actuator/metrics`: `catalog.cache.gets` tagged `result=hit` or `result=miss` counts cache lookups, and `catalog.cache.errors` counts Redis failures that fell back to PostgreSQL. Pre-registered counters mean both get series are present at zero before the first read. Check a value live:
+
+  ```bash
+  curl -s 'http://localhost:8000/api/catalog/actuator/metrics/catalog.cache.gets?tag=result:hit'
+  ```
+
+- **Graceful degradation:** Every Redis read, write and invalidation is wrapped so connection or serialization failures increment `catalog.cache.errors`, count as a miss, log at debug and fall back to PostgreSQL; reads never fail because the cache is down. Redis timeouts are 500 ms and the Redis health indicator is disabled (`management.health.redis.enabled: false`) so Catalog readiness stays up when Redis is unavailable.
+- **Tests:** `make test-catalog` starts Redis with Testcontainers `GenericContainer` (`docker.io/library/redis:7.4-alpine`; there is no `testcontainers-redis` 2.0.5 module on Maven Central) alongside PostgreSQL and Redpanda. `CatalogApiIntegrationTest.cacheAsideServesSecondReadFromRedisAndInvalidatesOnWrites` proves the first detail/list read is a miss and populates Redis, the second read increments `catalog.cache.gets{result=hit}`, and updating a book or adding/updating a copy invalidates both entries so the next read is a fresh miss with the new data. `CatalogCacheFallbackTest` points `CatalogCache` at an unused port and proves reads return empty (DB fallback) and writes/invalidations do not throw while the error counter increments. JaCoCo still enforces >= 80% line coverage.
 
 ### Platform resource footprint
 

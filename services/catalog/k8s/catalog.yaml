@@ -43,6 +43,12 @@ spec:
               value: redpanda.redpanda.svc.cluster.local:9092
             - name: SCHEMA_REGISTRY_URL
               value: http://redpanda.redpanda.svc.cluster.local:8081
+            - name: SPRING_DATA_REDIS_HOST
+              value: redis
+            - name: SPRING_DATA_REDIS_PORT
+              value: "6379"
+            - name: CATALOG_CACHE_TTL_SECONDS
+              value: "60"
           readinessProbe:
             httpGet:
               path: /api/catalog/actuator/health/readiness

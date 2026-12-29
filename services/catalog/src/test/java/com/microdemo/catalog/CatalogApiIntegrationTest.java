@@ -28,6 +28,8 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.testcontainers.containers.GenericContainer;
+import org.testcontainers.containers.wait.strategy.Wait;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
@@ -95,11 +97,19 @@ class CatalogApiIntegrationTest {
             DockerImageName.parse("docker.io/redpandadata/redpanda:v25.3.18")
                     .asCompatibleSubstituteFor("docker.redpanda.com/redpandadata/redpanda"));
 
+    @Container
+    static final GenericContainer<?> REDIS = new GenericContainer<>(
+            DockerImageName.parse("docker.io/library/redis:7.4-alpine"))
+            .withExposedPorts(6379)
+            .waitingFor(Wait.forLogMessage(".*Ready to accept connections.*", 1));
+
     @DynamicPropertySource
     static void datasource(DynamicPropertyRegistry registry) {
         registry.add("spring.datasource.url", POSTGRES::getJdbcUrl);
         registry.add("spring.datasource.username", POSTGRES::getUsername);
         registry.add("spring.datasource.password", POSTGRES::getPassword);
+        registry.add("spring.data.redis.host", REDIS::getHost);
+        registry.add("spring.data.redis.port", () -> REDIS.getMappedPort(6379));
         registry.add("spring.security.oauth2.resourceserver.jwt.jwk-set-uri",
                 () -> "http://127.0.0.1:" + JWKS_SERVER.getAddress().getPort() + "/certs");
         registry.add("catalog.events.kafka-bootstrap-servers", CatalogApiIntegrationTest::bootstrapServers);
@@ -250,6 +260,94 @@ class CatalogApiIntegrationTest {
         JsonNode listed = parse(get("/books"));
         assertThat(findBook(listed, "Domain-Driven Design (Blue Book)").path("author").asText())
                 .isEqualTo("Eric Evans");
+    }
+
+    @Test
+    void cacheAsideServesSecondReadFromRedisAndInvalidatesOnWrites() throws Exception {
+        String isbn = isbn13(901);
+        HttpResponse<String> created = send("POST", "/books", """
+                {"title":"Cache Aside One","author":"Ada","isbn":"%s","subject":"Caching"}
+                """.formatted(isbn), LIBRARIAN_TOKEN);
+        assertThat(created.statusCode()).isEqualTo(201);
+        String bookId = parse(created).path("id").asText();
+
+        double missesBefore = cacheCounter("miss");
+        double hitsBefore = cacheCounter("hit");
+
+        JsonNode first = parse(get("/books/" + bookId));
+        assertThat(first.path("title").asText()).isEqualTo("Cache Aside One");
+        assertThat(cacheCounter("miss")).isEqualTo(missesBefore + 1);
+        assertThat(cacheCounter("hit")).isEqualTo(hitsBefore);
+
+        JsonNode second = parse(get("/books/" + bookId));
+        assertThat(second.path("title").asText()).isEqualTo("Cache Aside One");
+        assertThat(cacheCounter("hit")).isEqualTo(hitsBefore + 1);
+        assertThat(cacheCounter("miss")).isEqualTo(missesBefore + 1);
+
+        // Creating the book invalidated the list key, so the first list read misses
+        // and populates the cache; the second list read is a hit.
+        double listMissesBefore = cacheCounter("miss");
+        double listHitsBefore = cacheCounter("hit");
+        JsonNode listed = parse(get("/books"));
+        assertThat(findBook(listed, "Cache Aside One").path("id").asText()).isEqualTo(bookId);
+        assertThat(cacheCounter("miss")).isEqualTo(listMissesBefore + 1);
+        assertThat(cacheCounter("hit")).isEqualTo(listHitsBefore);
+        JsonNode listedAgain = parse(get("/books"));
+        assertThat(findBook(listedAgain, "Cache Aside One").path("id").asText()).isEqualTo(bookId);
+        assertThat(cacheCounter("hit")).isEqualTo(listHitsBefore + 1);
+        assertThat(cacheCounter("miss")).isEqualTo(listMissesBefore + 1);
+
+        // Updating the book invalidates detail + list; the next read must not be stale.
+        HttpResponse<String> updated = send("PUT", "/books/" + bookId, """
+                {"title":"Cache Aside Two","author":"Ada","isbn":"%s","subject":"Caching"}
+                """.formatted(isbn), LIBRARIAN_TOKEN);
+        assertThat(updated.statusCode()).isEqualTo(200);
+
+        double detailMissesBefore = cacheCounter("miss");
+        JsonNode afterUpdate = parse(get("/books/" + bookId));
+        assertThat(afterUpdate.path("title").asText()).isEqualTo("Cache Aside Two");
+        assertThat(cacheCounter("miss")).isEqualTo(detailMissesBefore + 1);
+        JsonNode afterUpdateAgain = parse(get("/books/" + bookId));
+        assertThat(afterUpdateAgain.path("title").asText()).isEqualTo("Cache Aside Two");
+        assertThat(cacheCounter("hit")).isEqualTo(listHitsBefore + 2);
+
+        double listMissesAfterUpdate = cacheCounter("miss");
+        JsonNode listedAfterUpdate = parse(get("/books"));
+        assertThat(findBook(listedAfterUpdate, "Cache Aside Two").path("id").asText()).isEqualTo(bookId);
+        assertThat(cacheCounter("miss")).isEqualTo(listMissesAfterUpdate + 1);
+
+        // Adding and updating a copy invalidate both detail and list entries.
+        String barcode = "CACHE-" + UUID.randomUUID();
+        HttpResponse<String> added = send("POST", "/books/" + bookId + "/copies",
+                "{\"barcode\":\"" + barcode + "\"}", LIBRARIAN_TOKEN);
+        assertThat(added.statusCode()).isEqualTo(201);
+        String copyId = parse(added).path("id").asText();
+
+        JsonNode detailAfterAdd = parse(get("/books/" + bookId));
+        assertThat(detailAfterAdd.path("totalCopies").asInt()).isEqualTo(4);
+        assertThat(findBook(parse(get("/books")), "Cache Aside Two").path("totalCopies").asInt())
+                .isEqualTo(4);
+
+        HttpResponse<String> copyUpdated = send("PUT", "/books/" + bookId + "/copies/" + copyId,
+                "{\"barcode\":\"" + barcode + "\",\"available\":false}", LIBRARIAN_TOKEN);
+        assertThat(copyUpdated.statusCode()).isEqualTo(200);
+
+        JsonNode detailAfterCopyUpdate = parse(get("/books/" + bookId));
+        assertThat(detailAfterCopyUpdate.path("totalCopies").asInt()).isEqualTo(4);
+        assertThat(detailAfterCopyUpdate.path("availableCopies").asInt()).isEqualTo(3);
+        assertThat(findBook(parse(get("/books")), "Cache Aside Two").path("availableCopies").asInt())
+                .isEqualTo(3);
+    }
+
+    private double cacheCounter(String result) throws Exception {
+        HttpResponse<String> response = get("/actuator/metrics/catalog.cache.gets?tag=result:" + result);
+        assertThat(response.statusCode()).isEqualTo(200);
+        for (JsonNode measurement : parse(response).path("measurements")) {
+            if ("COUNT".equals(measurement.path("statistic").asText())) {
+                return measurement.path("value").asDouble();
+            }
+        }
+        throw new AssertionError("catalog.cache.gets counter has no COUNT measurement");
     }
 
     @Test

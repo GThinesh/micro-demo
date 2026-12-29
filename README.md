@@ -17,7 +17,7 @@ The full design lives in [the spec](.scratch/library-microservices-demo/spec.md)
 | k6 | Load testing for HPA and canary scenarios |
 | sops, age | Encrypted bootstrap secrets in Git |
 | cosign, syft, trivy | Image signing, SBOM, vulnerability scanning |
-| GNU make | Entry point for make targets (`make doctor` today; `make up`, `make deploy` and scenario targets as later tickets land) |
+| GNU make | Entry point for make targets (`make doctor`, `make up`, `make smoke`, `make down` today; `make deploy` and scenario targets as later tickets land) |
 
 Run `make test-doctor` to exercise the doctor script's behavior tests.
 
@@ -48,14 +48,41 @@ If the host has less than 16 GB, pick the largest value that still leaves at lea
 
 ## Quickstart
 
-Current state (ticket 01):
+Run make targets from Git Bash. Verify the toolchain:
 
 ```bash
 make doctor
 make test-doctor
 ```
 
-Cluster bring-up targets (`make up`, `make deploy`) arrive with tickets 02 and 03; this section will be extended as each phase lands.
+Platform bring-up runs kind inside WSL Ubuntu with Podman. One-time WSL packages (enter your Ubuntu password when prompted in a WSL terminal or via `wsl -d Ubuntu -- ...`):
+
+```bash
+sudo apt-get update
+sudo apt-get install -y podman uidmap slirp4netns fuse-overlayfs git tar gzip ca-certificates
+```
+
+Then:
+
+```bash
+make up      # kind cluster, local registry on 127.0.0.1:5001, dev/staging/prod namespaces, Kong (DB-less)
+make smoke   # checks namespaces, Kong probe route (http://localhost:8000/probe), registry push + in-cluster pull
+make down    # removes the cluster and local registry
+```
+
+`make up` installs `kind` and `kubectl` into WSL's `~/.local/bin` if they are missing. Kong exposes the probe route on the host at `http://localhost:8000/probe`. The local registry listens on `127.0.0.1:5001` and is mirrored inside the cluster for `localhost:5001` image references. More targets arrive with later tickets.
+
+### Platform resource footprint
+
+Core platform memory (measured with `podman stats --no-stream` on Windows 11 / WSL Ubuntu, single-node kind cluster running Kong and the probe workload):
+
+| Container | Memory |
+|---|---|
+| micro-demo-control-plane | ~985 MB |
+| kind-registry | ~17 MB |
+| **Total** | **~1.0 GB** |
+
+Budget: the core platform stays within **1.5 GB** of container memory, leaving the rest of the 10 GB WSL limit for application services and observability.
 
 ## Repository layout
 

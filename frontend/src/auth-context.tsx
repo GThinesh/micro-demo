@@ -7,6 +7,7 @@ export interface AuthState {
   loading: boolean;
   roles: string[];
   canManageCatalog: boolean;
+  canManageMembers: boolean;
   signIn: () => Promise<void>;
   signOut: () => Promise<void>;
 }
@@ -74,6 +75,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       loading,
       roles,
       canManageCatalog: canManageCatalog(roles),
+      canManageMembers: canManageCatalog(roles),
       signIn: async () => {
         await userManager.signinRedirect();
       },

@@ -1,0 +1,78 @@
+{
+  "type": "record",
+  "name": "MemberEvent",
+  "namespace": "com.microdemo.members.events",
+  "doc": "Member domain event published to members.events. Top-level fields are the event envelope; payload carries the member lifecycle change without any PII.",
+  "fields": [
+    {
+      "name": "eventId",
+      "type": "string",
+      "doc": "Unique id of this event (also the outbox row id)"
+    },
+    {
+      "name": "occurredAt",
+      "type": "string",
+      "doc": "ISO-8601 instant when the member change happened"
+    },
+    {
+      "name": "actor",
+      "type": "string",
+      "doc": "Authenticated subject that made the change, or system"
+    },
+    {
+      "name": "correlationId",
+      "type": "string",
+      "doc": "Request correlation id propagated through the flow"
+    },
+    {
+      "name": "traceparent",
+      "type": "string",
+      "doc": "W3C traceparent header (or generated root context)"
+    },
+    {
+      "name": "schemaVersion",
+      "type": "int",
+      "doc": "Version of the event contract"
+    },
+    {
+      "name": "payload",
+      "type": {
+        "type": "record",
+        "name": "MemberEventPayload",
+        "doc": "Member lifecycle change; deliberately excludes email, phone and address",
+        "fields": [
+          {
+            "name": "eventType",
+            "type": "string",
+            "doc": "member.registered, member.updated, member.suspended, member.reactivated or member.delinquent"
+          },
+          {
+            "name": "memberId",
+            "type": ["null", "string"],
+            "default": null
+          },
+          {
+            "name": "username",
+            "type": ["null", "string"],
+            "default": null
+          },
+          {
+            "name": "displayName",
+            "type": ["null", "string"],
+            "default": null
+          },
+          {
+            "name": "status",
+            "type": ["null", "string"],
+            "default": null
+          },
+          {
+            "name": "previousStatus",
+            "type": ["null", "string"],
+            "default": null
+          }
+        ]
+      }
+    }
+  ]
+}

@@ -19,6 +19,7 @@
   <modules>
     <module>catalog</module>
     <module>search</module>
+    <module>members</module>
   </modules>
 
   <properties>

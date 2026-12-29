@@ -82,14 +82,18 @@ systemctl --user enable --now podman.socket
 ## Catalog slice
 
 ```bash
-make build          # package the catalog and search jars (Java 25) and build the SPA (pnpm)
-make deploy         # build images, push to the local registry, roll Postgres + Redpanda + Meilisearch + catalog + search + frontend + Kong routes into dev
+make build          # package the catalog, search and members jars (Java 25) and build the SPA (pnpm)
+make deploy         # build images, push to the local registry, roll Postgres + Redpanda + Meilisearch + Redis + Vault + catalog + search + members + frontend + Kong routes into dev
 make test-catalog   # unit + Testcontainers integration tests (Postgres + Redpanda + Redis, run in WSL)
 make test-search    # search unit + Testcontainers integration tests (Postgres + Redpanda + Meilisearch, run in WSL)
-make test-services  # run both catalog and search test suites
+make test-members   # members unit + Testcontainers integration tests (Postgres + Redpanda + Vault, run in WSL)
+make test-services  # run catalog, search and members test suites
 make test-e2e       # Playwright journeys against the deployed platform
 make test-mesh      # prove ambient STRICT mTLS: non-mesh pod denied, mesh pod allowed, identity/metrics
+make seed-vault     # idempotently seed Vault Transit key, policy and scoped token (re-run after Vault restart)
+make test-vault-pii # live proof: disabling a Transit key version fails PII reads, restoring succeeds
 make verify-events  # consume and decode Avro catalog.events records from the in-cluster Redpanda
+make verify-member-events  # consume and decode Avro members.events records from the in-cluster Redpanda
 make check-event-schema  # prove the schema registry rejects an incompatible Avro schema (BACKWARD)
 ```
 
@@ -97,7 +101,7 @@ Host URLs through Kong:
 
 | URL | What |
 |---|---|
-| `http://localhost:8000/` | React SPA: catalog browse, book detail, OIDC sign-in and librarian book creation |
+| `http://localhost:8000/` | React SPA: catalog browse, book detail, OIDC sign-in, librarian book creation, signed-in member profile (`/profile`) and librarian member management (`/members`) |
 | `http://localhost:8000/api/catalog/books` | Catalog REST API (public reads; writes need a librarian/admin bearer token) |
 | `http://localhost:8000/api/catalog/v3/api-docs` | OpenAPI 3.1 document |
 | `http://localhost:8000/api/catalog/swagger-ui/index.html` | Swagger UI |
@@ -105,6 +109,10 @@ Host URLs through Kong:
 | `http://localhost:8000/api/catalog/actuator/metrics/catalog.cache.gets?tag=result:hit` | Catalog cache hit/miss counters (`result=hit` or `result=miss`, plus `catalog.cache.errors`) |
 | `http://localhost:8000/api/search/books?q=clean` | Search API (public reads; returns best matches by title, author and subject) |
 | `http://localhost:8000/api/search/books/reindex` | Rebuild status (`GET`, public) and trigger (`POST`, librarian/admin bearer token) |
+| `http://localhost:8000/api/members/me` | Signed-in member's own profile (JWT required; decrypted PII from Vault Transit envelope encryption) |
+| `http://localhost:8000/api/members` | Member list (`GET`) and registration (`POST`) — librarian/admin bearer token |
+| `http://localhost:8000/api/members/v3/api-docs` | Members OpenAPI 3.1 document (context path `/api/members`) |
+| `http://localhost:8000/api/members/actuator/health/readiness` | Members readiness probe |
 | `http://localhost:8000/partner/catalog/books` | Partner catalog API (API key required, no user JWT; see [Gateway traffic policies](#gateway-traffic-policies-rate-limiting--partner-api-keys)) |
 | `http://localhost:8000/auth/realms/library/.well-known/openid-configuration` | Keycloak OIDC discovery for the `library` realm |
 
@@ -250,6 +258,19 @@ Current full demo stack measured with `podman stats --no-stream` (Kong, probe, K
 | WSL used (`free -h`) | ~3.6 GiB |
 
 Inside the kind node (`crictl stats`), Redpanda's container working set is ~86 MB against its 512 MiB limit (`--memory 384M`). The kind node container includes all application pods and container-image page cache; before mesh installation the same stack measured ~2.9 GB. The full stack remains well inside the 10 GB WSL memory limit.
+
+## Members service: Vault Transit PII envelope encryption
+
+The Members bounded context (`services/members`, Spring Boot 4.2.1 / Java 25) owns member accounts with lifecycle statuses and stores all personal data (email, phone, address) as ciphertext. It has its own Postgres role/database `members` (credentials generated on first deploy into the `members-db` Secret, Flyway migrations `V1__create_members_schema.sql` and `V2__create_outbox.sql`) and is deployed to `dev` behind Kong at `/api/members`.
+
+- **Model and demo seed:** `members` rows hold `username` (unique, matched to Keycloak JWT `preferred_username`), `display_name`, `status` (`ACTIVE`, `SUSPENDED`, `DELINQUENT`), `pii_wrapped_key`, `email_ciphertext`, `phone_ciphertext`, `address_ciphertext`, timestamps. At startup `DemoMemberSeeder` creates the `member1` record ("Maya Member", `member1@library.test`, `+1-555-0100`, `1 Library Lane, Springfield`) through Vault encryption when it is missing; the seed cannot be a plaintext SQL migration.
+- **REST API and roles** (all under `/api/members`, OpenAPI 3.1 at `/api/members/v3/api-docs`): `GET /me` (any `member`/`librarian`/`admin` JWT; resolves the member by `preferred_username`, 404 if unlinked), `GET /` (librarian/admin list), `GET /{id}`, `POST /` (register; starts `ACTIVE`), `PUT /{id}` (update details; re-encrypts PII with a fresh data key), `POST /{id}/suspend` (`ACTIVE`/`DELINQUENT` -> `SUSPENDED`), `POST /{id}/reactivate` (`SUSPENDED`/`DELINQUENT` -> `ACTIVE`), `POST /{id}/delinquent` (`ACTIVE` -> `DELINQUENT`). Same-status or invalid transitions return 409. Kong applies its `jwt` plugin to both `/api/members` read and write routes (10 req/s, 600/min per IP), and the resource server independently validates Keycloak JWTs and `realm_access.roles`. Validation covers username pattern, non-blank display name, email format, phone pattern and address length. Because the servlet context path is `/api/members`, Tomcat's context-root redirect is disabled so the collection endpoint is exactly `/api/members`; OpenAPI paths are context-relative (`/`, `/me`, `/{id}`, ...).
+- **Envelope encryption:** `EnvelopeCrypto` generates a random 256-bit data key per member record, wraps it with Vault Transit (`POST /v1/transit/encrypt/members-pii` on base64(DEK)) and stores the returned `vault:vN:...` ciphertext in `pii_wrapped_key`. Each PII field is encrypted separately with AES-256-GCM (12-byte random IV per field, 128-bit tag) and stored base64(IV || ciphertext+tag) in its `*_ciphertext` column; plaintext PII never reaches SQL. Reads call `POST /v1/transit/decrypt/members-pii` to unwrap the DEK and AES-GCM-decrypt each field; tampered ciphertext or a wrapped key from another record fails authentication. When Vault cannot decrypt (key unavailable/disabled, token invalid, Vault down) the API returns `503 Service Unavailable` with a generic "encryption key is unavailable" detail instead of leaking data. Updates generate a new DEK so old wrapped keys are not reused.
+- **Vault dev server and seeding:** `platform/vault.yaml` runs pinned `docker.io/hashicorp/vault:1.21.4` in the `dev` namespace (ambient mesh + waypoint, so Members reaches `http://vault.dev.svc.cluster.local:8200` over mTLS), dev mode in-memory with a 128 MiB limit, Service `vault:8200` and `/v1/sys/health` probes. The root token is generated on first `make up`/`make deploy` into the `vault-dev-root-token` Secret. `scripts/seed-vault.sh` (`make seed-vault`) is idempotent and re-runnable: it waits for Vault, enables the `transit` engine at `transit/` if missing, creates the `members-pii` key only if missing (never rotates/loses an existing key), writes the `members-pii` policy allowing only `update` on `transit/encrypt/members-pii` and `transit/decrypt/members-pii`, and ensures the `members-vault-token` Secret holds a valid scoped token (reusing the existing token if `vault token lookup` succeeds, otherwise creating a new orphan token and restarting Members to pick it up). `make deploy` applies Vault and runs the seed before rolling Members; `scripts/platform-up.sh` creates the root-token Secret and applies Vault (without seeding), and `scripts/platform-smoke.sh` verifies Vault is ready. Dev mode is in-memory: a Vault pod restart loses the Transit key material, so re-run `make seed-vault` to recreate the mount/key/policy/token; rows whose data keys were wrapped by the lost key cannot be decrypted under the new key (delete/re-register them to re-encrypt) — persistent Vault storage/key backup is out of scope for the demo.
+- **Key disable/restore proof:** `MembersApiIntegrationTest.disablingTransitKeyVersionFailsPiiReadsAndRestoringSucceeds` and the live script `scripts/vault-pii-proof.sh` (`make test-vault-pii`) rotate the Transit key, set `min_decryption_version`/`min_encryption_version` to the new latest version (making stored keys wrapped at the old version undecryptable), assert profile/detail/list reads fail with HTTP 503, then restore `min_decryption_version=1, min_encryption_version=0` and assert the original plaintext PII decrypts again with HTTP 200. The script always restores the key version on exit.
+- **Member events:** status/lifecycle changes write an outbox row in the same database transaction as the member change; `OutboxPoller` registers `contracts/avro/member-event.avsc` under subject `members.events-value` (BACKWARD compatibility), frames it with the schema-registry wire header and publishes to `members.events` with an idempotent Kafka producer. Events use the standard envelope (`eventId`, `occurredAt`, `actor`, `correlationId`, `traceparent`, `schemaVersion`, `payload`) and payload `eventType` (`member.registered`, `member.updated`, `member.suspended`, `member.reactivated`, `member.delinquent`), `memberId`, `username`, `displayName`, `status`, `previousStatus`; email/phone/address are deliberately excluded from the contract and payload. `make verify-member-events` decodes live records via `MembersEventVerifier` inside the Members pod.
+- **SPA:** the header navigation shows `Profile` to signed-in users and `Members` to librarians/admins. `/profile` loads `/api/members/me` and shows display name, username, status badge and decrypted email/phone/address. `/members` lists all members with status and Suspend/Reactivate actions (TanStack Query invalidation after each mutation). Playwright `frontend/e2e/members.spec.ts` covers member self-profile, librarian list/suspend/reactivate, and 401 for anonymous `/api/members` calls.
+- **Tests:** `make test-members` (`scripts/test-members.sh`) runs unit tests for `EnvelopeCrypto` (round-trip, fresh keys/IVs, tamper/cross-record failure, malformed encodings, Vault failures), `HttpVaultTransitClient` (HTTP contract, scoped token header, error mapping), member/status domain rules, plus `MembersApiIntegrationTest` against Testcontainers **PostgreSQL 16.16**, **Redpanda v25.3.18** and **Vault 1.21.4** (seeded via the real Vault API with a scoped policy token). Integration tests cover the seeded profile, CRUD/status lifecycle, validation/conflicts, JWT/role rules (401/403), ciphertext-in-Postgres assertions (no plaintext in raw columns or decoded ciphertext), Avro `members.events` emission with envelope metadata and schema-registry BACKWARD checks, key-version disable/restore, event verifier and OpenAPI 3.1 status documentation. JaCoCo enforces >= 80% line coverage (currently 84.8%).
 
 ## Repository layout
 

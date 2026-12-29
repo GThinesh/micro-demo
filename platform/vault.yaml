@@ -1,0 +1,81 @@
+# HashiCorp Vault dev server for the demo KEK provider (Transit) in the dev
+# namespace (ambient mesh + waypoint, so Members reaches it over mTLS).
+# Dev mode is in-memory: the root token is generated on first up/deploy into
+# the vault-dev-root-token Secret, and scripts/seed-vault.sh re-creates the
+# transit engine/mount, the members-pii key, the scoped policy and the
+# members-vault-token Secret whenever Vault restarts. Dev-only tradeoff.
+apiVersion: v1
+kind: Service
+metadata:
+  name: vault
+  namespace: dev
+  labels:
+    app: vault
+spec:
+  selector:
+    app: vault
+  ports:
+    - name: http
+      port: 8200
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: vault
+  namespace: dev
+  labels:
+    app: vault
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: vault
+  template:
+    metadata:
+      labels:
+        app: vault
+    spec:
+      containers:
+        - name: vault
+          image: docker.io/hashicorp/vault:1.21.4
+          imagePullPolicy: IfNotPresent
+          command:
+            - sh
+            - -c
+          args:
+            - exec vault server -dev -dev-root-token-id="$VAULT_DEV_ROOT_TOKEN_ID" -dev-listen-address=0.0.0.0:8200
+          env:
+            - name: VAULT_DEV_ROOT_TOKEN_ID
+              valueFrom:
+                secretKeyRef:
+                  name: vault-dev-root-token
+                  key: VAULT_DEV_ROOT_TOKEN_ID
+            - name: VAULT_LOG_LEVEL
+              value: info
+          ports:
+            - name: http
+              containerPort: 8200
+          readinessProbe:
+            httpGet:
+              path: /v1/sys/health
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 5
+            failureThreshold: 24
+          livenessProbe:
+            httpGet:
+              path: /v1/sys/health
+              port: http
+            initialDelaySeconds: 20
+            periodSeconds: 10
+            failureThreshold: 6
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              cpu: 500m
+              memory: 128Mi

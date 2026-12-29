@@ -20,6 +20,10 @@ if [ ! -f services/search/target/search.jar ]; then
   echo "deploy: services/search/target/search.jar missing; run make build first" >&2
   exit 1
 fi
+if [ ! -f services/members/target/members.jar ]; then
+  echo "deploy: services/members/target/members.jar missing; run make build first" >&2
+  exit 1
+fi
 if [ ! -f frontend/dist/index.html ]; then
   echo "deploy: frontend/dist/index.html missing; run make build first" >&2
   exit 1
@@ -69,6 +73,20 @@ ensure_search_database() {
   fi
 }
 
+ensure_members_database() {
+  local password
+  password="$(kubectl -n dev get secret members-db -o jsonpath='{.data.DB_PASSWORD}' | base64 -d)"
+  kubectl -n dev exec statefulset/postgres -- psql -U postgres -v ON_ERROR_STOP=1 \
+    -c "DO \$\$ BEGIN IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'members') THEN CREATE ROLE members LOGIN; END IF; END \$\$;" >/dev/null
+  kubectl -n dev exec statefulset/postgres -- psql -U postgres -v ON_ERROR_STOP=1 \
+    -c "ALTER ROLE members WITH LOGIN PASSWORD '${password}';" >/dev/null
+  if ! kubectl -n dev exec statefulset/postgres -- psql -U postgres -tAc \
+      "SELECT 1 FROM pg_database WHERE datname = 'members'" | grep -q 1; then
+    kubectl -n dev exec statefulset/postgres -- psql -U postgres -v ON_ERROR_STOP=1 \
+      -c "CREATE DATABASE members OWNER members;" >/dev/null
+  fi
+}
+
 ensure_secret postgres-admin --from-literal=POSTGRES_PASSWORD="$(random_password)"
 ensure_secret catalog-db \
   --from-literal=DB_USERNAME=catalog \
@@ -79,6 +97,11 @@ ensure_secret keycloak-db \
 ensure_secret search-db \
   --from-literal=DB_USERNAME=search \
   --from-literal=DB_PASSWORD="$(random_password)"
+ensure_secret members-db \
+  --from-literal=DB_USERNAME=members \
+  --from-literal=DB_PASSWORD="$(random_password)"
+ensure_secret vault-dev-root-token \
+  --from-literal=VAULT_DEV_ROOT_TOKEN_ID="$(random_password)"
 ensure_secret meilisearch-master-key \
   --from-literal=MEILI_MASTER_KEY="$(random_password)"
 ensure_secret partner-api \
@@ -89,6 +112,8 @@ podman build -q -t "${IMAGE_BASE}/catalog:${TAG}" -f services/catalog/Dockerfile
 podman push -q --tls-verify=false "${IMAGE_BASE}/catalog:${TAG}"
 podman build -q -t "${IMAGE_BASE}/search:${TAG}" -f services/search/Dockerfile services/search
 podman push -q --tls-verify=false "${IMAGE_BASE}/search:${TAG}"
+podman build -q -t "${IMAGE_BASE}/members:${TAG}" -f services/members/Dockerfile services/members
+podman push -q --tls-verify=false "${IMAGE_BASE}/members:${TAG}"
 podman build -q -t "${IMAGE_BASE}/frontend:${TAG}" -f frontend/Dockerfile frontend
 podman push -q --tls-verify=false "${IMAGE_BASE}/frontend:${TAG}"
 
@@ -96,6 +121,7 @@ kubectl apply -f platform/postgres.yaml
 kubectl -n dev rollout status statefulset/postgres --timeout=180s
 ensure_keycloak_database
 ensure_search_database
+ensure_members_database
 
 echo "deploy: applying Keycloak realm and deployment"
 kubectl -n dev create configmap keycloak-realm \
@@ -127,10 +153,17 @@ echo "deploy: applying Redis cache"
 kubectl apply -f platform/redis.yaml
 kubectl -n dev rollout status deployment/redis --timeout=120s
 
+echo "deploy: applying Vault dev server and seeding Transit key/policy/token"
+kubectl apply -f platform/vault.yaml
+kubectl -n dev rollout status deployment/vault --timeout=180s
+bash scripts/seed-vault.sh
+
 kubectl apply -f services/catalog/k8s/catalog.yaml
 kubectl -n dev set image deployment/catalog catalog="${IMAGE_BASE}/catalog:${TAG}" >/dev/null
 kubectl apply -f services/search/k8s/search.yaml
 kubectl -n dev set image deployment/search search="${IMAGE_BASE}/search:${TAG}" >/dev/null
+kubectl apply -f services/members/k8s/members.yaml
+kubectl -n dev set image deployment/members members="${IMAGE_BASE}/members:${TAG}" >/dev/null
 kubectl apply -f frontend/k8s/frontend.yaml
 kubectl -n dev set image deployment/frontend frontend="${IMAGE_BASE}/frontend:${TAG}" >/dev/null
 
@@ -139,6 +172,7 @@ kubectl -n kong rollout restart deployment/kong >/dev/null
 
 kubectl -n dev rollout status deployment/catalog --timeout=240s
 kubectl -n dev rollout status deployment/search --timeout=240s
+kubectl -n dev rollout status deployment/members --timeout=240s
 kubectl -n dev rollout status deployment/frontend --timeout=120s
 kubectl -n kong rollout status deployment/kong --timeout=120s
-echo "deploy: catalog + search slice is live behind Kong on http://localhost:${KONG_HOST_PORT}"
+echo "deploy: catalog + search + members slice is live behind Kong on http://localhost:${KONG_HOST_PORT}"

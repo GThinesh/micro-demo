@@ -27,3 +27,17 @@ export interface BookDetail extends BookSummary {
   createdAt: string;
   updatedAt: string;
 }
+
+export type MemberStatus = 'ACTIVE' | 'SUSPENDED' | 'DELINQUENT';
+
+export interface Member {
+  id: string;
+  username: string;
+  displayName: string;
+  status: MemberStatus;
+  email: string;
+  phone: string;
+  address: string;
+  createdAt: string;
+  updatedAt: string;
+}

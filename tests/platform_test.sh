@@ -184,6 +184,8 @@ test_up_creates_everything() {
     && contains "$(calls)" "kubectl apply -f platform/namespaces.yaml" \
     && contains "$(calls)" "kubectl apply -f platform/istio.yaml" \
     && contains "$(calls)" "kubectl apply -f platform/kong.yaml" \
+    && contains "$(calls)" "kubectl apply -f platform/vault.yaml" \
+    && contains "$(calls)" "kubectl -n dev rollout status deployment/vault" \
     && contains "$(calls)" "kubectl -n dev rollout status deployment/waypoint" \
     && contains "$(calls)" "rollout status deployment/kong" \
     && [ -f "$STATE_DIR/cluster" ] \
@@ -264,6 +266,7 @@ test_smoke_passes_on_healthy_platform() {
     && contains "$(output)" "all OK" \
     && contains "$(calls)" "kubectl -n istio-system get deployment istiod" \
     && contains "$(calls)" "kubectl -n dev get gateway waypoint" \
+    && contains "$(calls)" "kubectl -n dev get deployment vault" \
     && contains "$(calls)" "kubectl -n dev run registry-pull-test"; then
     return 0
   fi

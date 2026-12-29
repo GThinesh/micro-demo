@@ -1,8 +1,9 @@
 import { accessToken } from './auth';
-import type { BookDetail, BookSummary, SearchResponse } from './types';
+import type { BookDetail, BookSummary, Member, SearchResponse } from './types';
 
 const BASE = '/api/catalog';
 const SEARCH_BASE = '/api/search';
+const MEMBERS_BASE = '/api/members';
 
 async function getJson<T>(url: string): Promise<T> {
   const response = await fetch(url);
@@ -75,4 +76,38 @@ export async function createBook(input: CreateBookInput): Promise<BookDetail> {
     throw new Error(await errorMessage(response));
   }
   return response.json() as Promise<BookDetail>;
+}
+
+async function authGetJson<T>(url: string): Promise<T> {
+  const authHeaders = await authorizationHeader();
+  const response = await fetch(url, { headers: authHeaders });
+  if (!response.ok) {
+    throw new Error(await errorMessage(response));
+  }
+  return response.json() as Promise<T>;
+}
+
+async function postMemberAction(url: string): Promise<Member> {
+  const authHeaders = await authorizationHeader();
+  const response = await fetch(url, { method: 'POST', headers: authHeaders });
+  if (!response.ok) {
+    throw new Error(await errorMessage(response));
+  }
+  return response.json() as Promise<Member>;
+}
+
+export function fetchMyProfile(): Promise<Member> {
+  return authGetJson<Member>(`${MEMBERS_BASE}/me`);
+}
+
+export function fetchMembers(): Promise<Member[]> {
+  return authGetJson<Member[]>(MEMBERS_BASE);
+}
+
+export function suspendMember(id: string): Promise<Member> {
+  return postMemberAction(`${MEMBERS_BASE}/${encodeURIComponent(id)}/suspend`);
+}
+
+export function reactivateMember(id: string): Promise<Member> {
+  return postMemberAction(`${MEMBERS_BASE}/${encodeURIComponent(id)}/reactivate`);
 }

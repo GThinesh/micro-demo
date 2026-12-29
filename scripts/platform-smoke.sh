@@ -30,6 +30,9 @@ kubectl -n dev rollout status statefulset/meilisearch --timeout=120s >/dev/null 
 kubectl -n dev get deployment redis >/dev/null 2>&1 || fail "redis deployment missing"
 kubectl -n dev rollout status deployment/redis --timeout=120s >/dev/null 2>&1 \
   || fail "redis is not ready"
+kubectl -n dev get deployment vault >/dev/null 2>&1 || fail "vault deployment missing"
+kubectl -n dev rollout status deployment/vault --timeout=120s >/dev/null 2>&1 \
+  || fail "vault is not ready"
 
 code="$(curl -s -o /dev/null -w '%{http_code}' "http://localhost:${KONG_HOST_PORT}/probe")"
 [ "$code" = "200" ] || fail "probe route through Kong returned HTTP $code (expected 200)"

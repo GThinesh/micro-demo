@@ -76,6 +76,26 @@ data:
               - PATCH
               - DELETE
             strip_path: false
+      - name: members
+        url: http://members.dev.svc.cluster.local:8080
+        routes:
+          - name: members-api-read
+            paths:
+              - /api/members
+            methods:
+              - GET
+              - HEAD
+              - OPTIONS
+            strip_path: false
+          - name: members-api-write
+            paths:
+              - /api/members
+            methods:
+              - POST
+              - PUT
+              - PATCH
+              - DELETE
+            strip_path: false
       - name: catalog-partner
         url: http://catalog.dev.svc.cluster.local:8080/api/catalog
         routes:
@@ -152,6 +172,36 @@ data:
           minute: 600
       - name: rate-limiting
         route: search-api-write
+        config:
+          policy: local
+          limit_by: ip
+          second: 10
+          minute: 600
+      - name: jwt
+        route: members-api-read
+        config:
+          key_claim_name: iss
+          claims_to_verify:
+            - exp
+          header_names:
+            - authorization
+      - name: rate-limiting
+        route: members-api-read
+        config:
+          policy: local
+          limit_by: ip
+          second: 10
+          minute: 600
+      - name: jwt
+        route: members-api-write
+        config:
+          key_claim_name: iss
+          claims_to_verify:
+            - exp
+          header_names:
+            - authorization
+      - name: rate-limiting
+        route: members-api-write
         config:
           policy: local
           limit_by: ip

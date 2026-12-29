@@ -4,6 +4,8 @@ import { AuthProvider, useAuth } from './auth-context';
 import { navigate, usePathname } from './navigation';
 import { BookDetailPage } from './pages/BookDetailPage';
 import { CatalogPage } from './pages/CatalogPage';
+import { MembersPage } from './pages/MembersPage';
+import { ProfilePage } from './pages/ProfilePage';
 
 function safeDecode(value: string): string {
   try {
@@ -82,10 +84,55 @@ function CallbackPage() {
   );
 }
 
+function NavLinks() {
+  const { user, canManageMembers } = useAuth();
+  return (
+    <nav className="site-nav" aria-label="Primary">
+      <a
+        href="/"
+        onClick={(event) => {
+          event.preventDefault();
+          navigate('/');
+        }}
+      >
+        Catalog
+      </a>
+      {user && (
+        <a
+          href="/profile"
+          onClick={(event) => {
+            event.preventDefault();
+            navigate('/profile');
+          }}
+        >
+          Profile
+        </a>
+      )}
+      {user && canManageMembers && (
+        <a
+          href="/members"
+          onClick={(event) => {
+            event.preventDefault();
+            navigate('/members');
+          }}
+        >
+          Members
+        </a>
+      )}
+    </nav>
+  );
+}
+
 function AppRoutes() {
   const pathname = usePathname();
   if (pathname === '/callback') {
     return <CallbackPage />;
+  }
+  if (pathname === '/profile') {
+    return <ProfilePage />;
+  }
+  if (pathname === '/members') {
+    return <MembersPage />;
   }
   const detailMatch = /^\/books\/([^/]+)$/.exec(pathname);
   const bookId = detailMatch ? safeDecode(detailMatch[1]) : null;
@@ -97,15 +144,18 @@ export function App() {
     <AuthProvider>
       <div className="app">
         <header className="site-header">
-          <a
-            href="/"
-            onClick={(event) => {
-              event.preventDefault();
-              navigate('/');
-            }}
-          >
-            micro-demo Library
-          </a>
+          <div className="site-brand">
+            <a
+              href="/"
+              onClick={(event) => {
+                event.preventDefault();
+                navigate('/');
+              }}
+            >
+              micro-demo Library
+            </a>
+            <NavLinks />
+          </div>
           <AuthControls />
         </header>
         <AppRoutes />

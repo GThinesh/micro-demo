@@ -1,0 +1,90 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: members
+  namespace: dev
+  labels:
+    app: members
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: members
+  template:
+    metadata:
+      labels:
+        app: members
+    spec:
+      containers:
+        - name: members
+          image: localhost:5001/micro-demo/members:dev
+          imagePullPolicy: Always
+          ports:
+            - name: http
+              containerPort: 8080
+          env:
+            - name: DB_URL
+              value: jdbc:postgresql://postgres:5432/members
+            - name: DB_USERNAME
+              valueFrom:
+                secretKeyRef:
+                  name: members-db
+                  key: DB_USERNAME
+            - name: DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: members-db
+                  key: DB_PASSWORD
+            - name: MEMBERS_JWK_SET_URI
+              value: http://keycloak.dev.svc.cluster.local:8080/auth/realms/library/protocol/openid-connect/certs
+            - name: MEMBERS_ISSUER
+              value: http://localhost:8000/auth/realms/library
+            - name: KAFKA_BOOTSTRAP_SERVERS
+              value: redpanda.redpanda.svc.cluster.local:9092
+            - name: SCHEMA_REGISTRY_URL
+              value: http://redpanda.redpanda.svc.cluster.local:8081
+            - name: VAULT_ADDR
+              value: http://vault.dev.svc.cluster.local:8200
+            - name: VAULT_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: members-vault-token
+                  key: VAULT_TOKEN
+            - name: VAULT_TRANSIT_KEY
+              value: members-pii
+          readinessProbe:
+            httpGet:
+              path: /api/members/actuator/health/readiness
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 5
+            failureThreshold: 24
+          livenessProbe:
+            httpGet:
+              path: /api/members/actuator/health/liveness
+              port: http
+            initialDelaySeconds: 30
+            periodSeconds: 10
+            failureThreshold: 6
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              cpu: 1000m
+              memory: 640Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: members
+  namespace: dev
+  labels:
+    app: members
+spec:
+  selector:
+    app: members
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http

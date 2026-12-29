@@ -1,0 +1,152 @@
+{
+  "realm": "library",
+  "enabled": true,
+  "displayName": "micro-demo Library",
+  "sslRequired": "none",
+  "registrationAllowed": false,
+  "loginWithEmailAllowed": true,
+  "duplicateEmailsAllowed": false,
+  "resetPasswordAllowed": false,
+  "rememberMe": false,
+  "bruteForceProtected": false,
+  "roles": {
+    "realm": [
+      {
+        "name": "member",
+        "description": "Library member: browse the catalog and borrow books"
+      },
+      {
+        "name": "librarian",
+        "description": "Librarian: manage catalog titles and copies"
+      },
+      {
+        "name": "admin",
+        "description": "Administrator: full access including catalog management"
+      }
+    ]
+  },
+  "clients": [
+    {
+      "clientId": "library-spa",
+      "name": "micro-demo Library SPA",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": true,
+      "standardFlowEnabled": true,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": true,
+      "serviceAccountsEnabled": false,
+      "authorizationServicesEnabled": false,
+      "redirectUris": [
+        "http://localhost:8000/*"
+      ],
+      "webOrigins": [
+        "http://localhost:8000"
+      ],
+      "attributes": {
+        "pkce.code.challenge.method": "S256",
+        "post.logout.redirect.uris": "http://localhost:8000/*"
+      },
+      "fullScopeAllowed": true,
+      "defaultClientScopes": [
+        "web-origins",
+        "acr",
+        "profile",
+        "roles",
+        "email"
+      ],
+      "optionalClientScopes": [
+        "address",
+        "phone",
+        "offline_access",
+        "microprofile-jwt"
+      ],
+      "protocolMappers": [
+        {
+          "name": "library-realm-roles",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-realm-role-mapper",
+          "consentRequired": false,
+          "config": {
+            "multivalued": "true",
+            "userinfo.token.claim": "true",
+            "id.token.claim": "true",
+            "access.token.claim": "true",
+            "claim.name": "realm_access.roles",
+            "jsonType.label": "String"
+          }
+        },
+        {
+          "name": "library-audience",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "consentRequired": false,
+          "config": {
+            "included.client.audience": "library-spa",
+            "id.token.claim": "false",
+            "access.token.claim": "true"
+          }
+        }
+      ]
+    }
+  ],
+  "users": [
+    {
+      "username": "member1",
+      "enabled": true,
+      "emailVerified": true,
+      "firstName": "Maya",
+      "lastName": "Member",
+      "email": "member1@library.test",
+      "credentials": [
+        {
+          "type": "password",
+          "value": "member-demo-pass",
+          "temporary": false
+        }
+      ],
+      "requiredActions": [],
+      "realmRoles": [
+        "member"
+      ]
+    },
+    {
+      "username": "librarian1",
+      "enabled": true,
+      "emailVerified": true,
+      "firstName": "Liam",
+      "lastName": "Librarian",
+      "email": "librarian1@library.test",
+      "credentials": [
+        {
+          "type": "password",
+          "value": "librarian-demo-pass",
+          "temporary": false
+        }
+      ],
+      "requiredActions": [],
+      "realmRoles": [
+        "librarian"
+      ]
+    },
+    {
+      "username": "admin1",
+      "enabled": true,
+      "emailVerified": true,
+      "firstName": "Ava",
+      "lastName": "Admin",
+      "email": "admin1@library.test",
+      "credentials": [
+        {
+          "type": "password",
+          "value": "admin-demo-pass",
+          "temporary": false
+        }
+      ],
+      "requiredActions": [],
+      "realmRoles": [
+        "admin"
+      ]
+    }
+  ]
+}

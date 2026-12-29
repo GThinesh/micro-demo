@@ -21,12 +21,32 @@ data:
             paths:
               - /probe
             strip_path: true
+      - name: keycloak
+        url: http://keycloak.dev.svc.cluster.local:8080
+        routes:
+          - name: keycloak-auth
+            paths:
+              - /auth
+            strip_path: false
       - name: catalog
         url: http://catalog.dev.svc.cluster.local:8080
         routes:
-          - name: catalog-api
+          - name: catalog-api-read
             paths:
               - /api/catalog
+            methods:
+              - GET
+              - HEAD
+              - OPTIONS
+            strip_path: false
+          - name: catalog-api-write
+            paths:
+              - /api/catalog
+            methods:
+              - POST
+              - PUT
+              - PATCH
+              - DELETE
             strip_path: false
       - name: frontend
         url: http://frontend.dev.svc.cluster.local:80
@@ -35,6 +55,30 @@ data:
             paths:
               - /
             strip_path: false
+    consumers:
+      - username: keycloak-library
+        jwt_secrets:
+          - key: "http://localhost:8000/auth/realms/library"
+            algorithm: RS256
+            rsa_public_key: |
+              -----BEGIN PUBLIC KEY-----
+              MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAyx8G36Psc12b+74XZmzv
+              lzR8IVAc4PJ0Uanm8xXAU93blS6IC8PA8E1JY6ik8ABC7HxhC9+4hHn4yQ70yKLh
+              lattOB+md3tuMYyHKG472unDPokAniEOLzH+L7ocN7X2K8Vrx3wUKUmNSzpM9f9D
+              dlFzz/d12YV3ZieWVjZxSY/1B59qgvAmjv4QfLTgb1Qaq3ELirazHh77CdJq2ntJ
+              g4tFq0k6GuiKrv8YfKkM7vvH1VrUbUq+pEkwkPNuIybQFPWD/iFqCQlcCNz7nRU/
+              Zs4EdTar+SnZMuBobEgn0mv/7jhRdd27/3NZ1XRvPzoq3pFKzpzl5l2x3jWYzUpl
+              JQIDAQAB
+              -----END PUBLIC KEY-----
+    plugins:
+      - name: jwt
+        route: catalog-api-write
+        config:
+          key_claim_name: iss
+          claims_to_verify:
+            - exp
+          header_names:
+            - authorization
 ---
 apiVersion: apps/v1
 kind: Deployment

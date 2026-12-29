@@ -10,6 +10,16 @@ function isbn13From(seed: string): string {
   return `${base}${check}`;
 }
 
+async function signIn(page: import('@playwright/test').Page, username: string, password: string) {
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Sign in' }).click();
+  await expect(page).toHaveURL(/\/auth\/realms\/library\/protocol\/openid-connect\/auth/);
+  await page.locator('#username').fill(username);
+  await page.locator('#password').fill(password);
+  await page.locator('#kc-login').click();
+  await expect(page).toHaveURL(/\/$/);
+}
+
 test('browse catalog and view book availability', async ({ page }) => {
   await page.goto('/');
 
@@ -29,12 +39,66 @@ test('browse catalog and view book availability', async ({ page }) => {
   await expect(page.getByText('On loan')).toBeVisible();
 });
 
+test('login as member and view catalog', async ({ page }) => {
+  await signIn(page, 'member1', 'member-demo-pass');
+
+  await expect(page.getByTestId('auth-user')).toHaveText('member1');
+  await expect(page.getByTestId('auth-role')).toHaveText('member');
+  await expect(page.getByRole('heading', { level: 1, name: 'Library catalog' })).toBeVisible();
+  await expect(page.getByRole('link', { name: /Clean Code/ })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Add a book' })).toHaveCount(0);
+
+  await page.getByRole('button', { name: 'Sign out' }).click();
+  const confirmLogout = page.locator('#kc-logout');
+  if (await confirmLogout.isVisible().catch(() => false)) {
+    await confirmLogout.click();
+  }
+  await expect(page.getByRole('button', { name: 'Sign in' })).toBeVisible();
+  await expect(page.getByTestId('auth-user')).toHaveCount(0);
+});
+
+test('librarian creates a Book', async ({ page }) => {
+  const unique = Date.now() + 500;
+  const title = `Librarian Pick ${unique}`;
+  const isbn = isbn13From(String(unique));
+
+  await signIn(page, 'librarian1', 'librarian-demo-pass');
+
+  await expect(page.getByTestId('auth-user')).toHaveText('librarian1');
+  await expect(page.getByTestId('auth-role')).toHaveText('librarian');
+  await expect(page.getByRole('heading', { name: 'Add a book' })).toBeVisible();
+
+  await page.getByLabel('Title').fill(title);
+  await page.getByLabel('Author').fill('Jane Curator');
+  await page.getByLabel('ISBN').fill(isbn);
+  await page.getByLabel('Subject').fill('Library Science');
+  await page.getByLabel('Description').fill('Created through the librarian form');
+  await page.getByRole('button', { name: 'Create book' }).click();
+
+  await expect(page.getByRole('status')).toContainText('Book added to the catalog');
+  await expect(page.getByRole('link', { name: new RegExp(title) })).toBeVisible();
+  await expect(page.getByRole('link', { name: new RegExp(title) })).toContainText('3 of 3 copies available');
+});
+
 test('book created via API appears in the catalog after refresh', async ({ page, request }) => {
   const unique = Date.now();
   const title = `Integration Patterns ${unique}`;
   const isbn = isbn13From(String(unique));
 
+  const tokenResponse = await request.post('/auth/realms/library/protocol/openid-connect/token', {
+    form: {
+      grant_type: 'password',
+      client_id: 'library-spa',
+      username: 'librarian1',
+      password: 'librarian-demo-pass',
+    },
+  });
+  expect(tokenResponse.ok()).toBe(true);
+  const { access_token: accessToken } = (await tokenResponse.json()) as { access_token: string };
+  expect(accessToken).toBeTruthy();
+
   const response = await request.post('/api/catalog/books', {
+    headers: { Authorization: `Bearer ${accessToken}` },
     data: {
       title,
       author: 'Test Author',
@@ -50,4 +114,22 @@ test('book created via API appears in the catalog after refresh', async ({ page,
 
   await expect(page.getByRole('link', { name: new RegExp(title) })).toBeVisible();
   await expect(page.getByRole('link', { name: new RegExp(title) })).toContainText('3 of 3 copies available');
+});
+
+test('catalog writes require a valid token at the gateway', async ({ request }) => {
+  const payload = {
+    title: 'Unauthorized Attempt',
+    author: 'Nobody',
+    isbn: isbn13From('978000000000'),
+    subject: 'Security',
+  };
+
+  const anonymous = await request.post('/api/catalog/books', { data: payload });
+  expect(anonymous.status()).toBe(401);
+
+  const forged = await request.post('/api/catalog/books', {
+    headers: { Authorization: 'Bearer not-a-real-token' },
+    data: payload,
+  });
+  expect(forged.status()).toBe(401);
 });

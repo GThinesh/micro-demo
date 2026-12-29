@@ -35,6 +35,10 @@ spec:
                 secretKeyRef:
                   name: catalog-db
                   key: DB_PASSWORD
+            - name: CATALOG_JWK_SET_URI
+              value: http://keycloak.dev.svc.cluster.local:8080/auth/realms/library/protocol/openid-connect/certs
+            - name: CATALOG_ISSUER
+              value: http://localhost:8000/auth/realms/library
           readinessProbe:
             httpGet:
               path: /api/catalog/actuator/health/readiness

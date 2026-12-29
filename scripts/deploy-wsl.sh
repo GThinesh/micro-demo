@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Builds images from host-built artifacts, pushes to the local registry, and rolls
-# the catalog slice (Postgres, catalog, frontend, Kong routes) into the dev namespace.
+# the catalog slice (Postgres, Keycloak, catalog, frontend, Kong routes) into dev.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -37,9 +37,26 @@ random_password() {
   openssl rand -hex 16
 }
 
+ensure_keycloak_database() {
+  local password
+  password="$(kubectl -n dev get secret keycloak-db -o jsonpath='{.data.DB_PASSWORD}' | base64 -d)"
+  kubectl -n dev exec statefulset/postgres -- psql -U postgres -v ON_ERROR_STOP=1 \
+    -c "DO \$\$ BEGIN IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'keycloak') THEN CREATE ROLE keycloak LOGIN; END IF; END \$\$;" >/dev/null
+  kubectl -n dev exec statefulset/postgres -- psql -U postgres -v ON_ERROR_STOP=1 \
+    -c "ALTER ROLE keycloak WITH LOGIN PASSWORD '${password}';" >/dev/null
+  if ! kubectl -n dev exec statefulset/postgres -- psql -U postgres -tAc \
+      "SELECT 1 FROM pg_database WHERE datname = 'keycloak'" | grep -q 1; then
+    kubectl -n dev exec statefulset/postgres -- psql -U postgres -v ON_ERROR_STOP=1 \
+      -c "CREATE DATABASE keycloak OWNER keycloak;" >/dev/null
+  fi
+}
+
 ensure_secret postgres-admin --from-literal=POSTGRES_PASSWORD="$(random_password)"
 ensure_secret catalog-db \
   --from-literal=DB_USERNAME=catalog \
+  --from-literal=DB_PASSWORD="$(random_password)"
+ensure_secret keycloak-db \
+  --from-literal=DB_USERNAME=keycloak \
   --from-literal=DB_PASSWORD="$(random_password)"
 
 echo "deploy: building and pushing images (tag ${TAG})"
@@ -50,13 +67,31 @@ podman push -q --tls-verify=false "${IMAGE_BASE}/frontend:${TAG}"
 
 kubectl apply -f platform/postgres.yaml
 kubectl -n dev rollout status statefulset/postgres --timeout=180s
+ensure_keycloak_database
+
+echo "deploy: applying Keycloak realm and deployment"
+kubectl -n dev create configmap keycloak-realm \
+  --from-file=library-realm.json=platform/keycloak/realm.json \
+  --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+kubectl apply -f platform/keycloak.yaml
+kubectl -n dev rollout status deployment/keycloak --timeout=360s
+
+KONG_TMP="$(mktemp)"
+KEYCLOAK_KEY_TMP="$(mktemp)"
+trap 'rm -f "$KONG_TMP" "$KEYCLOAK_KEY_TMP"' EXIT
+
+echo "deploy: rendering Kong declarative config from Keycloak realm JWKS"
+kubectl get --raw \
+  "/api/v1/namespaces/dev/services/http:keycloak:8080/proxy/auth/realms/library/protocol/openid-connect/certs" \
+  | python3 scripts/jwks-public-key.py > "$KEYCLOAK_KEY_TMP"
+python3 scripts/render-kong-config.py platform/kong.yaml "$KEYCLOAK_KEY_TMP" > "$KONG_TMP"
 
 kubectl apply -f services/catalog/k8s/catalog.yaml
 kubectl -n dev set image deployment/catalog catalog="${IMAGE_BASE}/catalog:${TAG}" >/dev/null
 kubectl apply -f frontend/k8s/frontend.yaml
 kubectl -n dev set image deployment/frontend frontend="${IMAGE_BASE}/frontend:${TAG}" >/dev/null
 
-kubectl apply -f platform/kong.yaml
+kubectl apply -f "$KONG_TMP"
 kubectl -n kong rollout restart deployment/kong >/dev/null
 
 kubectl -n dev rollout status deployment/catalog --timeout=240s

@@ -92,13 +92,33 @@ Host URLs through Kong:
 
 | URL | What |
 |---|---|
-| `http://localhost:8000/` | React SPA: catalog browse and book detail with copy availability |
-| `http://localhost:8000/api/catalog/books` | Catalog REST API (list, create, edit books and copies) |
+| `http://localhost:8000/` | React SPA: catalog browse, book detail, OIDC sign-in and librarian book creation |
+| `http://localhost:8000/api/catalog/books` | Catalog REST API (public reads; writes need a librarian/admin bearer token) |
 | `http://localhost:8000/api/catalog/v3/api-docs` | OpenAPI 3.1 document |
 | `http://localhost:8000/api/catalog/swagger-ui/index.html` | Swagger UI |
 | `http://localhost:8000/api/catalog/actuator/health/readiness` | Readiness probe |
+| `http://localhost:8000/auth/realms/library/.well-known/openid-configuration` | Keycloak OIDC discovery for the `library` realm |
 
 The Catalog service owns books and copies in the `catalog` database on the in-cluster PostgreSQL StatefulSet; Flyway migrations create the schema and seed four sample books with copies. New books get 3 default copies (`catalog.default-copies`), and ISBNs are checksum-validated (ISBN-10 or ISBN-13). `make test-catalog` enforces JaCoCo line coverage of at least 80%. Dev database credentials are generated on first deploy and stored as Kubernetes Secrets, never committed; later tickets replace them with Vault-issued dynamic credentials and SOPS-encrypted bootstrap secrets.
+
+## Identity: Keycloak, OIDC and role checks
+
+`make deploy` also rolls Keycloak 26 into `dev` (its own `keycloak` database/role on the shared PostgreSQL, credentials generated on first deploy in the `keycloak-db` Secret). The `library` realm is versioned at [`platform/keycloak/realm.json`](platform/keycloak/realm.json) and imported on first startup (`--import-realm`): realm roles `member`, `librarian`, `admin`, a public PKCE SPA client `library-spa`, and clearly-labeled **dev-only** demo users. Never reuse these credentials anywhere real:
+
+| User | Password | Realm role |
+|---|---|---|
+| `member1` | `member-demo-pass` | `member` |
+| `librarian1` | `librarian-demo-pass` | `librarian` |
+| `admin1` | `admin-demo-pass` | `admin` |
+
+Keycloak is proxied through Kong under `/auth` (`KC_HTTP_RELATIVE_PATH=/auth`, `KC_HOSTNAME=http://localhost:8000/auth`), so the browser and Playwright reach it on the existing port 8000; pods fetch JWKS over the in-cluster service `keycloak.dev.svc.cluster.local:8080`. The dev `library-spa` client also enables the password grant so local scripts and curl checks can mint test tokens; the SPA itself uses Authorization Code + PKCE, and a real environment should disable direct access grants.
+
+- **Kong (edge):** OSS Kong validates JWTs declaratively with the bundled `jwt` plugin on the catalog write route (`POST`/`PUT`/`PATCH`/`DELETE` under `/api/catalog`). `make deploy` reads the realm's live JWKS via the Kubernetes service proxy, converts the RS256 signing key to PEM (`scripts/jwks-public-key.py`), and renders `platform/kong.yaml` (`scripts/render-kong-config.py`) before restarting Kong. `platform/kong.yaml` carries an inert placeholder public key so `make up` keeps working before Keycloak is deployed. No token, malformed token, bad signature or expired token gets 401 at Kong; `/probe`, `/auth`, the SPA and catalog GETs stay public.
+- **Catalog (defense in depth):** Catalog is an OAuth2 resource server and validates every bearer token independently against the Keycloak JWKS (`CATALOG_JWK_SET_URI` in `services/catalog/k8s/catalog.yaml`). `realm_access.roles` maps to `ROLE_*` authorities: reads remain public, while writes require `librarian` or `admin` (a valid `member` token yields 403; missing/bad/expired tokens yield 401).
+- **SPA:** `oidc-client-ts` performs Authorization Code + PKCE (`S256`, redirect `/callback`) against `library-spa`; the header shows the signed-in username and role with Sign in / Sign out controls. A signed-in librarian or admin sees the "Add a book" form on the catalog page.
+- **Tests:** Catalog integration tests sign their own RS256 JWTs with an ephemeral test key and serve a local JWKS via the JDK HTTP server, so the real Spring Security filter chain, `NimbusJwtDecoder`, role checks and 401/403 paths are exercised without Keycloak. Playwright covers anonymous browse, member login/logout, librarian book creation through the form, and an API-create journey authenticated with a librarian token from the Keycloak token endpoint.
+
+To re-import an edited realm file, reset the `keycloak` database (or delete the `library` realm) and rerun `make deploy`; repeat deploys otherwise leave existing realm data, keys and sessions intact.
 
 ### Platform resource footprint
 

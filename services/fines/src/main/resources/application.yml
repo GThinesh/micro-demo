@@ -40,6 +40,9 @@ fines:
     kafka-bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:redpanda.redpanda.svc.cluster.local:9092}
     schema-registry-url: ${SCHEMA_REGISTRY_URL:http://redpanda.redpanda.svc.cluster.local:8081}
     circulation-topic: ${FINES_CIRCULATION_TOPIC:circulation.events}
+    retry-topic: ${FINES_RETRY_TOPIC:circulation.events.retry}
+    dlq-topic: ${FINES_DLQ_TOPIC:circulation.events.dlq}
+    max-retries: ${FINES_MAX_RETRIES:2}
     group-id: ${FINES_CONSUMER_GROUP:fines-accrual}
     consumer-enabled: ${FINES_CONSUMER_ENABLED:true}
     poll-interval-ms: ${FINES_CONSUMER_POLL_INTERVAL_MS:500}

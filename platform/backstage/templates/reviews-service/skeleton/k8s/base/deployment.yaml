@@ -1,0 +1,60 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ${{ values.serviceName }}
+  labels:
+    app: ${{ values.serviceName }}
+    app.kubernetes.io/part-of: micro-demo
+    app.kubernetes.io/component: reviews
+    app.kubernetes.io/managed-by: backstage-scaffolder
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: ${{ values.serviceName }}
+  template:
+    metadata:
+      labels:
+        app: ${{ values.serviceName }}
+        app.kubernetes.io/part-of: micro-demo
+        app.kubernetes.io/component: reviews
+    spec:
+      serviceAccountName: ${{ values.serviceName }}
+      containers:
+        - name: ${{ values.serviceName }}
+          image: ${{ values.imageRepository }}:latest
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 8080
+          env:
+            - name: REVIEWS_JWK_SET_URI
+              value: http://keycloak.dev.svc.cluster.local:8080/auth/realms/library/protocol/openid-connect/certs
+            - name: REVIEWS_ISSUER
+              value: ${{ values.issuer }}
+            - name: OTEL_SERVICE_NAME
+              value: ${{ values.serviceName }}
+            - name: OTEL_EXPORTER_OTLP_TRACES_ENDPOINT
+              value: http://otel-collector.observability.svc.cluster.local:4318/v1/traces
+          readinessProbe:
+            httpGet:
+              path: /api/${{ values.serviceName }}/actuator/health/readiness
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 5
+            failureThreshold: 24
+          livenessProbe:
+            httpGet:
+              path: /api/${{ values.serviceName }}/actuator/health/liveness
+              port: http
+            initialDelaySeconds: 45
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 12
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              cpu: 500m
+              memory: 384Mi

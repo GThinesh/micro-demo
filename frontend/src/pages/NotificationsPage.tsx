@@ -23,6 +23,8 @@ const EVENT_LABELS: Record<string, string> = {
   'fine.delinquent': 'Delinquent',
   'loan.borrowed': 'Borrowed',
   'loan.returned': 'Returned',
+  'hold.ready': 'Hold ready',
+  'hold.expired': 'Hold expired',
 };
 
 function eventLabel(eventType: string): string {

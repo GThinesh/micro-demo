@@ -1,0 +1,158 @@
+# OPTIONAL second OTel pipeline to Grafana Cloud free tier (not applied by the
+# base layer). Apply only after creating the observability namespace and the
+# secret:
+#   kubectl -n observability create secret generic grafana-cloud-otel \
+#     --from-literal=GRAFANA_CLOUD_OTLP_ENDPOINT=https://otlp-gateway-<zone>.grafana.net/otlp \
+#     --from-literal=GRAFANA_CLOUD_INSTANCE_ID=<instance-id> \
+#     --from-literal=GRAFANA_CLOUD_API_TOKEN=<token>
+# Then: kubectl apply -k platform/observability/grafana-cloud
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: grafana-cloud-otel-config
+  namespace: observability
+  labels:
+    app: otel-collector-grafana-cloud
+data:
+  collector.yaml: |
+    receivers:
+      otlp:
+        protocols:
+          grpc:
+            endpoint: 0.0.0.0:4317
+          http:
+            endpoint: 0.0.0.0:4318
+
+    processors:
+      memory_limiter:
+        check_interval: 1s
+        limit_mib: 96
+        spike_limit_mib: 24
+      batch:
+        send_batch_size: 512
+        timeout: 5s
+
+    extensions:
+      health_check:
+        endpoint: 0.0.0.0:13133
+      basicauth/grafana_cloud:
+        client_auth:
+          username: ${env:GRAFANA_CLOUD_INSTANCE_ID}
+          password: ${env:GRAFANA_CLOUD_API_TOKEN}
+
+    exporters:
+      otlphttp/grafana_cloud:
+        endpoint: ${env:GRAFANA_CLOUD_OTLP_ENDPOINT}
+        auth:
+          authenticator: basicauth/grafana_cloud
+
+    service:
+      extensions: [health_check, basicauth/grafana_cloud]
+      pipelines:
+        traces:
+          receivers: [otlp]
+          processors: [memory_limiter, batch]
+          exporters: [otlphttp/grafana_cloud]
+        metrics:
+          receivers: [otlp]
+          processors: [memory_limiter, batch]
+          exporters: [otlphttp/grafana_cloud]
+        logs:
+          receivers: [otlp]
+          processors: [memory_limiter, batch]
+          exporters: [otlphttp/grafana_cloud]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: otel-collector-grafana-cloud
+  namespace: observability
+  labels:
+    app: otel-collector-grafana-cloud
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: otel-collector-grafana-cloud
+  template:
+    metadata:
+      labels:
+        app: otel-collector-grafana-cloud
+    spec:
+      containers:
+        - name: otel-collector
+          image: docker.io/otel/opentelemetry-collector-contrib:0.120.0
+          imagePullPolicy: IfNotPresent
+          args:
+            - --config=/etc/otelcol/config.yaml
+          env:
+            - name: GOMEMLIMIT
+              value: 100MiB
+            - name: GRAFANA_CLOUD_OTLP_ENDPOINT
+              valueFrom:
+                secretKeyRef:
+                  name: grafana-cloud-otel
+                  key: GRAFANA_CLOUD_OTLP_ENDPOINT
+            - name: GRAFANA_CLOUD_INSTANCE_ID
+              valueFrom:
+                secretKeyRef:
+                  name: grafana-cloud-otel
+                  key: GRAFANA_CLOUD_INSTANCE_ID
+            - name: GRAFANA_CLOUD_API_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: grafana-cloud-otel
+                  key: GRAFANA_CLOUD_API_TOKEN
+          ports:
+            - name: otlp-grpc
+              containerPort: 4317
+            - name: otlp-http
+              containerPort: 4318
+            - name: health
+              containerPort: 13133
+          readinessProbe:
+            httpGet:
+              path: /
+              port: health
+            initialDelaySeconds: 5
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /
+              port: health
+            initialDelaySeconds: 15
+            periodSeconds: 10
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              cpu: 250m
+              memory: 128Mi
+          volumeMounts:
+            - name: config
+              mountPath: /etc/otelcol/config.yaml
+              subPath: collector.yaml
+              readOnly: true
+      volumes:
+        - name: config
+          configMap:
+            name: grafana-cloud-otel-config
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: otel-collector-grafana-cloud
+  namespace: observability
+  labels:
+    app: otel-collector-grafana-cloud
+spec:
+  selector:
+    app: otel-collector-grafana-cloud
+  ports:
+    - name: otlp-grpc
+      port: 4317
+      targetPort: otlp-grpc
+    - name: otlp-http
+      port: 4318
+      targetPort: otlp-http

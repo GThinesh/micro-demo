@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Verifies ticket 02 platform behavior from inside WSL Ubuntu.
+# Verifies ticket 02 platform behavior on the Windows host with local Podman.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"

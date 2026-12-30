@@ -1,0 +1,20 @@
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+# Optional observability layer marker/toggle. The observability stack itself is
+# owned by the observability workstream; enabling this component labels the
+# workload pods so OTel/Prometheus scrape selection and layer accounting see
+# them as part of the observability profile.
+configMapGenerator:
+  - name: layer-observability
+    literals:
+      - layer=observability
+      - enabled=true
+patches:
+  - target:
+      group: apps
+      version: v1
+      kind: Deployment
+    patch: |-
+      - op: add
+        path: /spec/template/metadata/labels/micro-demo.io~1layer-observability
+        value: enabled

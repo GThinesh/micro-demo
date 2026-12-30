@@ -1,0 +1,51 @@
+# Horizontal autoscaling for Catalog under k6 load through Kong.
+# CPU drives scale-up/scale-down; memory is a guardrail (95% of request) sized
+# above steady-state JVM working set (~510Mi) so it does not pin replicas high.
+# minReplicas=2 keeps a healthy replica for the pod-kill scenario; maxReplicas=3
+# fits the 10GB single-node kind cluster (catalog 768Mi + bff 512Mi per pod).
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: catalog
+  namespace: dev
+  labels:
+    app: catalog
+    app.kubernetes.io/part-of: micro-demo
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: catalog
+  minReplicas: 2
+  maxReplicas: 3
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: 50
+    - type: Resource
+      resource:
+        name: memory
+        target:
+          type: Utilization
+          averageUtilization: 95
+  behavior:
+    scaleUp:
+      stabilizationWindowSeconds: 0
+      selectPolicy: Max
+      policies:
+        - type: Percent
+          value: 100
+          periodSeconds: 30
+        - type: Pods
+          value: 2
+          periodSeconds: 30
+    scaleDown:
+      stabilizationWindowSeconds: 60
+      selectPolicy: Max
+      policies:
+        - type: Pods
+          value: 1
+          periodSeconds: 30

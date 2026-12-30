@@ -1,0 +1,30 @@
+apiVersion: backstage.io/v1alpha1
+kind: Resource
+metadata:
+  name: postgres
+  title: PostgreSQL
+  description: 'Shared PostgreSQL 16 StatefulSet with one database and role per service.'
+  tags: [postgresql, database]
+  annotations:
+    backstage.io/techdocs-ref: "dir:."
+    argocd/app-name: "postgres"
+    argocd/namespace: "dev"
+    grafana/dashboard-selector: 'service="postgres"'
+    micro-demo.io/system: "library-platform"
+  links:
+    - title: "Grafana dashboard"
+      url: http://localhost:3000/d/micro-demo-services?var-service=postgres
+    - title: "ArgoCD application"
+      url: http://localhost:8080/applications/postgres
+spec:
+  type: database
+  owner: platform-team
+  system: library-platform
+  dependsOn:
+    - component:catalog
+    - component:members
+    - component:circulation
+    - component:fines
+    - component:notifications
+    - component:search
+    - component:keycloak

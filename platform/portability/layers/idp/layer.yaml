@@ -1,0 +1,19 @@
+# IDP layer toggle marker. Included by profiles/idp and profiles/full. The
+# Backstage portal runs as a host Node process outside the cluster memory cap
+# (platform/backstage or backstage/ when that layer is present); this marker
+# records the layer toggle for the cluster-facing profile.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: portability-layer-idp
+  namespace: dev
+  labels:
+    app.kubernetes.io/part-of: micro-demo
+    micro-demo/layer: idp
+  annotations:
+    micro-demo/memory-budget: "0 MiB in cluster (host Node process, ~250-400 MiB on the host)"
+    micro-demo/toggle: "make backstage-up (host process) + catalog entities from repo"
+data:
+  layer: idp
+  enabled: "true"
+  description: "Backstage catalog, TechDocs, golden-path Reviews scaffolder"

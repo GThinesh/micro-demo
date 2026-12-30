@@ -1,0 +1,18 @@
+# Observability layer toggle marker. Included by profiles/observability and
+# profiles/full; the actual lean observability stack lives in
+# platform/observability (OTel Collector, Prometheus, Grafana, Loki, Tempo).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: portability-layer-observability
+  namespace: dev
+  labels:
+    app.kubernetes.io/part-of: micro-demo
+    micro-demo/layer: observability
+  annotations:
+    micro-demo/memory-budget: "~640 MiB (full) / ~420 MiB (lean)"
+    micro-demo/toggle: "scripts/observability-up.sh | scripts/observability-down.sh"
+data:
+  layer: observability
+  enabled: "true"
+  description: "OTel Collector, Prometheus, Grafana, Loki, Tempo + dashboards"

@@ -1,0 +1,56 @@
+# Point Catalog's S3 client at GCS's S3-compatible XML API using HMAC keys.
+# The container env list is replaced as one block so the removed MinIO Secret
+# references are not left alongside the new GCS ones by a list merge.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: catalog
+  namespace: dev
+spec:
+  template:
+    spec:
+      containers:
+        - name: catalog
+          env:
+            - name: DB_URL
+              value: jdbc:postgresql://postgres:5432/catalog
+            - name: DB_USERNAME
+              valueFrom:
+                secretKeyRef:
+                  name: catalog-db
+                  key: DB_USERNAME
+            - name: DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: catalog-db
+                  key: DB_PASSWORD
+            - name: CATALOG_JWK_SET_URI
+              value: http://keycloak.dev.svc.cluster.local:8080/auth/realms/library/protocol/openid-connect/certs
+            - name: CATALOG_ISSUER
+              value: http://localhost:8000/auth/realms/library
+            - name: KAFKA_BOOTSTRAP_SERVERS
+              value: redpanda.redpanda.svc.cluster.local:9092
+            - name: SCHEMA_REGISTRY_URL
+              value: http://redpanda.redpanda.svc.cluster.local:8081
+            - name: SPRING_DATA_REDIS_HOST
+              value: redis
+            - name: SPRING_DATA_REDIS_PORT
+              value: "6379"
+            - name: CATALOG_CACHE_TTL_SECONDS
+              value: "60"
+            - name: S3_ENDPOINT
+              value: https://storage.googleapis.com
+            - name: S3_BUCKET
+              value: catalog-media
+            - name: S3_REGION
+              value: auto
+            - name: S3_ACCESS_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: gcs-hmac-credentials
+                  key: ACCESS_ID
+            - name: S3_SECRET_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: gcs-hmac-credentials
+                  key: SECRET

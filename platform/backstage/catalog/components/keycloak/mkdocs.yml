@@ -1,0 +1,5 @@
+site_name: Keycloak Identity Provider
+nav:
+  - Overview: index.md
+plugins:
+  - techdocs-core

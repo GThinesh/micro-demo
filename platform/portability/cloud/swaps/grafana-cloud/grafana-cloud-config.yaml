@@ -1,0 +1,29 @@
+# Grafana Cloud free-tier telemetry swap marker. The local observability stack
+# (platform/observability) keeps running for on-cluster dashboards; the
+# optional second OTLP pipeline to Grafana Cloud's free tier already lives at
+# platform/observability/grafana-cloud (Deployment + ConfigMap, memory-capped).
+# Apply it only when the observability layer is deployed:
+#   kubectl -n observability create secret generic grafana-cloud-otel \
+#     --from-literal=GRAFANA_CLOUD_OTLP_ENDPOINT='https://otlp-gateway-<zone>.grafana.net/otlp' \
+#     --from-literal=GRAFANA_CLOUD_INSTANCE_ID='<instance-id>' \
+#     --from-literal=GRAFANA_CLOUD_API_TOKEN='<token>'
+#   kubectl apply -k platform/observability/grafana-cloud
+# See docs/portability.md (Grafana Cloud free tier).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: portability-grafana-cloud-swap
+  namespace: dev
+  labels:
+    app.kubernetes.io/part-of: micro-demo
+    micro-demo/swap: grafana-cloud
+  annotations:
+    micro-demo/optional: "true (second OTel pipeline; local observability stack stays)"
+    micro-demo/config: "platform/observability/grafana-cloud"
+data:
+  swap: grafana-cloud
+  protocol: otlp-http
+  endpoint: "https://otlp-gateway-<zone>.grafana.net/otlp"
+  signals: "traces, metrics, logs"
+  credentialsSecret: "observability/grafana-cloud-otel (keys: GRAFANA_CLOUD_OTLP_ENDPOINT, GRAFANA_CLOUD_INSTANCE_ID, GRAFANA_CLOUD_API_TOKEN)"
+  manifest: "platform/observability/grafana-cloud"

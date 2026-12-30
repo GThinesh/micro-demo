@@ -1,0 +1,5 @@
+site_name: Notifications Service
+nav:
+  - Overview: index.md
+plugins:
+  - techdocs-core

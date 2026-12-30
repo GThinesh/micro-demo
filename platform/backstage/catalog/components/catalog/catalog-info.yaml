@@ -1,0 +1,35 @@
+apiVersion: backstage.io/v1alpha1
+kind: Component
+metadata:
+  name: catalog
+  title: Catalog Service
+  description: 'Books, copies, stock, media storage, Redis cache-aside and gRPC inventory API.'
+  tags: [java, spring-boot, postgresql, redis, grpc, minio]
+  annotations:
+    backstage.io/techdocs-ref: "dir:."
+    argocd/app-name: "catalog"
+    argocd/namespace: "dev"
+    grafana/dashboard-selector: 'service="catalog"'
+    grafana/alert-label-selector: 'service="catalog"'
+    micro-demo.io/system: "library-platform"
+  links:
+    - title: "Grafana dashboard"
+      url: http://localhost:3000/d/micro-demo-services?var-service=catalog
+    - title: "ArgoCD application"
+      url: http://localhost:8080/applications/catalog
+    - title: "OpenAPI 3.1"
+      url: http://localhost:8000/api/catalog/v3/api-docs
+    - title: "Readiness"
+      url: http://localhost:8000/api/catalog/actuator/health/readiness
+    - title: "Book list"
+      url: http://localhost:8000/api/catalog/books
+spec:
+  type: service
+  owner: library-team
+  lifecycle: production
+  system: library-platform
+  dependsOn:
+    - resource:postgres
+    - resource:redis
+    - resource:minio
+    - component:redpanda

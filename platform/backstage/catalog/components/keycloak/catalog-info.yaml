@@ -1,0 +1,28 @@
+apiVersion: backstage.io/v1alpha1
+kind: Component
+metadata:
+  name: keycloak
+  title: Keycloak Identity Provider
+  description: 'OIDC authorization code + PKCE identity provider with realm-as-code roles.'
+  tags: [identity, oidc, keycloak]
+  annotations:
+    backstage.io/techdocs-ref: "dir:."
+    argocd/app-name: "keycloak"
+    argocd/namespace: "dev"
+    grafana/dashboard-selector: 'service="keycloak"'
+    grafana/alert-label-selector: 'service="keycloak"'
+    micro-demo.io/system: "library-platform"
+  links:
+    - title: "Grafana dashboard"
+      url: http://localhost:3000/d/micro-demo-services?var-service=keycloak
+    - title: "ArgoCD application"
+      url: http://localhost:8080/applications/keycloak
+    - title: "OIDC discovery"
+      url: http://localhost:8000/auth/realms/library/.well-known/openid-configuration
+spec:
+  type: service
+  owner: platform-team
+  lifecycle: production
+  system: library-platform
+  dependsOn:
+    - resource:postgres

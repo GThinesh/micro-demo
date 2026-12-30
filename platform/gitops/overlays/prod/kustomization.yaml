@@ -1,0 +1,50 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: prod
+resources:
+  - ../../base
+images:
+  - name: localhost:5001/micro-demo/catalog
+    newTag: prod
+  - name: localhost:5001/micro-demo/search
+    newTag: prod
+  - name: localhost:5001/micro-demo/members
+    newTag: prod
+  - name: localhost:5001/micro-demo/circulation
+    newTag: prod
+  - name: localhost:5001/micro-demo/fines
+    newTag: prod
+  - name: localhost:5001/micro-demo/notifications
+    newTag: prod
+  - name: localhost:5001/micro-demo/bff
+    newTag: prod
+  - name: localhost:5001/micro-demo/frontend
+    newTag: prod
+replicas:
+  - name: catalog
+    count: 2
+  - name: search
+    count: 1
+  - name: members
+    count: 1
+  - name: circulation
+    count: 1
+  - name: fines
+    count: 1
+  - name: notifications
+    count: 1
+  - name: bff
+    count: 2
+  - name: frontend
+    count: 3
+configMapGenerator:
+  - name: micro-demo-env
+    literals:
+      - ENVIRONMENT=prod
+      - LOG_LEVEL=WARN
+      - FEATURE_CANARY=false
+    options:
+      labels:
+        app.kubernetes.io/part-of: micro-demo
+commonAnnotations:
+  micro-demo.io/environment: prod

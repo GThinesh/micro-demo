@@ -1,0 +1,35 @@
+{
+  "consumer": {
+    "name": "bff"
+  },
+  "provider": {
+    "name": "fines-service"
+  },
+  "interactions": [
+    {
+      "description": "my fines",
+      "request": {
+        "method": "GET",
+        "path": "/api/fines/me",
+        "headers": {
+          "Authorization": "Bearer token"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "memberId": "m-1",
+          "fines": [],
+          "totalOutstanding": 0,
+          "currency": "INR",
+          "dailyRate": 5,
+          "delinquencyThreshold": 200,
+          "delinquent": false
+        }
+      }
+    }
+  ]
+}

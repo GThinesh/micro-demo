@@ -1,0 +1,31 @@
+apiVersion: backstage.io/v1alpha1
+kind: Component
+metadata:
+  name: kong
+  title: Kong API Gateway
+  description: 'DB-less edge gateway: routing, JWT validation, rate limiting and partner API keys.'
+  tags: [gateway, kong, declarative-config]
+  annotations:
+    backstage.io/techdocs-ref: "dir:."
+    argocd/app-name: "kong"
+    argocd/namespace: "dev"
+    grafana/dashboard-selector: 'service="kong"'
+    grafana/alert-label-selector: 'service="kong"'
+    micro-demo.io/system: "library-platform"
+  links:
+    - title: "Grafana dashboard"
+      url: http://localhost:3000/d/micro-demo-services?var-service=kong
+    - title: "ArgoCD application"
+      url: http://localhost:8080/applications/kong
+    - title: "Gateway"
+      url: http://localhost:8000
+    - title: "Probe route"
+      url: http://localhost:8000/probe
+spec:
+  type: service
+  owner: platform-team
+  lifecycle: production
+  system: library-platform
+  dependsOn:
+    - component:keycloak
+    - component:catalog

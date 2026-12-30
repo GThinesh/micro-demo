@@ -1,0 +1,47 @@
+apiVersion: argoproj.io/v1alpha1
+kind: AnalysisTemplate
+metadata:
+  name: catalog-canary-health
+  namespace: dev
+  labels:
+    app: catalog
+    app.kubernetes.io/part-of: micro-demo
+spec:
+  args:
+    - name: service
+  metrics:
+    - name: canary-health
+      interval: 15s
+      # No failed measurements tolerated; the Job itself retries for up to 90s
+      # so normal Spring Boot startup does not trip the analysis.
+      failureLimit: 0
+      provider:
+        job:
+          spec:
+            backoffLimit: 0
+            ttlSecondsAfterFinished: 120
+            template:
+              metadata:
+                labels:
+                  app: catalog-canary-analysis
+              spec:
+                restartPolicy: Never
+                containers:
+                  - name: probe
+                    image: nginx:1.30.9-alpine
+                    imagePullPolicy: IfNotPresent
+                    command:
+                      - sh
+                      - -c
+                      - |
+                        i=0
+                        while [ "$i" -lt 18 ]; do
+                          if wget -qO- "http://{{ args.service }}/api/catalog/actuator/health/readiness?canary-probe=1" 2>/dev/null | grep -q '"status":"UP"'; then
+                            echo "canary healthy"
+                            exit 0
+                          fi
+                          i=$((i + 1))
+                          sleep 5
+                        done
+                        echo "canary readiness probe failed" >&2
+                        exit 1

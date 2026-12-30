@@ -1,0 +1,17 @@
+apiVersion: networking.istio.io/v1
+kind: DestinationRule
+metadata:
+  name: catalog-canary
+  namespace: dev
+  labels:
+    app: catalog
+    app.kubernetes.io/part-of: micro-demo
+spec:
+  host: catalog
+  subsets:
+    - name: stable
+      labels:
+        app: catalog
+    - name: canary
+      labels:
+        app: catalog

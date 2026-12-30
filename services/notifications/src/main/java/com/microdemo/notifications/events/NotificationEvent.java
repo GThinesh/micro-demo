@@ -19,5 +19,7 @@ public record NotificationEvent(
         Integer days,
         String status,
         String dueAt,
-        String returnedAt) {
+        String returnedAt,
+        String holdId,
+        String expiresAt) {
 }

@@ -1,0 +1,5 @@
+site_name: Fines Service
+nav:
+  - Overview: index.md
+plugins:
+  - techdocs-core

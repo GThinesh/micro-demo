@@ -1,0 +1,38 @@
+# Core profile base: everything the library showcase needs to run, nothing
+# optional. Kustomize folds the raw manifests already used by `make up` and
+# `make deploy` into one renderable bundle (platform data plane, Kong, Istio
+# waypoint, services, frontend). Optional layers (observability, gitops, IDP)
+# are added by the profile overlays under platform/portability/profiles/.
+#
+# The resources live at the repository root, so render with:
+#   kubectl kustomize --load-restrictor=LoadRestrictionsNone <overlay-dir>
+# or use scripts/portability-profiles.sh render <profile>, which adds the flag.
+# This keeps a single source of truth (no duplicated manifests to drift).
+#
+# Memory note: the core stack is sized for the ~10 GiB WSL2 Podman machine;
+# the optional layers are separate overlays so they can stay off on smaller
+# hosts (see docs/portability.md).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+resources:
+  - ../../../../platform/namespaces.yaml
+  - ../../../../platform/istio.yaml
+  - ../../../../platform/postgres.yaml
+  - ../../../../platform/redis.yaml
+  - ../../../../platform/redpanda.yaml
+  - ../../../../platform/meilisearch.yaml
+  - ../../../../platform/minio.yaml
+  - ../../../../platform/vault.yaml
+  - ../../../../platform/keycloak.yaml
+  - ../../../../platform/mailpit.yaml
+  - ../../../../platform/probe.yaml
+  - ../../../../platform/kong.yaml
+  - ../../../../services/catalog/k8s/catalog.yaml
+  - ../../../../services/search/k8s/search.yaml
+  - ../../../../services/members/k8s/members.yaml
+  - ../../../../services/circulation/k8s/circulation.yaml
+  - ../../../../services/fines/k8s/fines.yaml
+  - ../../../../services/notifications/k8s/notifications.yaml
+  - ../../../../services/bff/k8s/bff.yaml
+  - ../../../../frontend/k8s/frontend.yaml

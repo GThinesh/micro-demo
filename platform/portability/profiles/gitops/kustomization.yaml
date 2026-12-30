@@ -1,0 +1,6 @@
+# Core + gitops layer (ArgoCD app-of-apps, environment overlays).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../core
+  - ../../layers/gitops

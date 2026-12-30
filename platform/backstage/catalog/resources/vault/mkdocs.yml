@@ -1,0 +1,5 @@
+site_name: Vault
+nav:
+  - Overview: index.md
+plugins:
+  - techdocs-core

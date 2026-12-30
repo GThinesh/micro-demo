@@ -1,0 +1,35 @@
+apiVersion: networking.istio.io/v1
+kind: VirtualService
+metadata:
+  name: catalog-canary
+  namespace: dev
+  labels:
+    app: catalog
+    app.kubernetes.io/part-of: micro-demo
+spec:
+  hosts:
+    - catalog
+  http:
+    # Direct canary probe used by the AnalysisTemplate Job: requests carrying
+    # ?canary-probe=1 bypass the weighted split and hit only the canary subset.
+    - name: canary-probe
+      match:
+        - queryParams:
+            canary-probe:
+              exact: "1"
+      route:
+        - destination:
+            host: catalog
+            subset: canary
+          weight: 100
+    # Weighted split managed by Argo Rollouts (initial state 100% stable).
+    - name: primary
+      route:
+        - destination:
+            host: catalog
+            subset: stable
+          weight: 100
+        - destination:
+            host: catalog
+            subset: canary
+          weight: 0

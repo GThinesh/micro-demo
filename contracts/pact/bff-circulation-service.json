@@ -1,0 +1,79 @@
+{
+  "consumer": {
+    "name": "bff"
+  },
+  "provider": {
+    "name": "circulation-service"
+  },
+  "interactions": [
+    {
+      "description": "list loans",
+      "request": {
+        "method": "GET",
+        "path": "/api/circulation/loans",
+        "headers": {
+          "Authorization": "Bearer token"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": [
+          {
+            "id": "loan-1",
+            "bookId": "book-1",
+            "status": "ACTIVE"
+          }
+        ]
+      }
+    },
+    {
+      "description": "list holds",
+      "request": {
+        "method": "GET",
+        "path": "/api/circulation/holds",
+        "headers": {
+          "Authorization": "Bearer token"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": [
+          {
+            "id": "hold-1",
+            "bookId": "book-1",
+            "status": "WAITING",
+            "position": 1
+          }
+        ]
+      }
+    },
+    {
+      "description": "borrow book",
+      "request": {
+        "method": "POST",
+        "path": "/api/circulation/loans",
+        "headers": {
+          "Authorization": "Bearer token",
+          "Idempotency-Key": "key-1"
+        }
+      },
+      "response": {
+        "status": 201,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "id": "loan-new",
+          "bookId": "book-1",
+          "status": "ACTIVE"
+        }
+      }
+    }
+  ]
+}

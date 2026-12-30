@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Brings up the local platform inside WSL Ubuntu: kind cluster (Podman provider),
-# local container registry, namespaces, Kong DB-less gateway, and probe route.
+# Brings up the local platform on the Windows host with local Podman: kind
+# cluster (Podman provider, through the running podman machine), local container
+# registry, namespaces, Kong DB-less gateway, and probe route.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -10,9 +11,20 @@ source "$ROOT/platform/config.sh"
 export KIND_EXPERIMENTAL_PROVIDER=podman
 export PATH="$HOME/.local/bin:$PATH"
 
+is_windows() {
+  case "$(uname -s)" in
+    MINGW*|MSYS*|CYGWIN*) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
 if ! command -v podman >/dev/null 2>&1; then
-  echo "platform-up: podman is not installed in WSL." >&2
-  echo "platform-up: run: sudo apt-get update && sudo apt-get install -y podman uidmap slirp4netns fuse-overlayfs" >&2
+  echo "platform-up: podman is not installed." >&2
+  if is_windows; then
+    echo "platform-up: install Podman Desktop / Podman CLI, then run: podman machine init && podman machine start" >&2
+  else
+    echo "platform-up: run: sudo apt-get update && sudo apt-get install -y podman uidmap slirp4netns fuse-overlayfs" >&2
+  fi
   exit 1
 fi
 
@@ -23,6 +35,10 @@ ensure_tool() {
     if [[ "$installed" == *"$expected"* ]]; then
       return 0
     fi
+  fi
+  if is_windows; then
+    echo "platform-up: $name $expected is required; install it on Windows (e.g. winget install Kubernetes.$name) and retry" >&2
+    return 1
   fi
   echo "platform-up: installing $name $expected into $HOME/.local/bin"
   mkdir -p "$HOME/.local/bin"
@@ -42,6 +58,10 @@ ensure_istioctl() {
     if [[ "$installed" == *"${ISTIO_VERSION}"* ]]; then
       return 0
     fi
+  fi
+  if is_windows; then
+    echo "platform-up: istioctl ${ISTIO_VERSION} is required; install it on Windows (e.g. winget install Istio.Istio) and retry" >&2
+    return 1
   fi
   echo "platform-up: installing istioctl ${ISTIO_VERSION} into $HOME/.local/bin"
   mkdir -p "$HOME/.local/bin"

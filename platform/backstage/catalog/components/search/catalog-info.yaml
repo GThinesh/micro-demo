@@ -1,0 +1,34 @@
+apiVersion: backstage.io/v1alpha1
+kind: Component
+metadata:
+  name: search
+  title: Search Service
+  description: 'CQRS read model over catalog events backed by Meilisearch.'
+  tags: [java, spring-boot, meilisearch, kafka]
+  annotations:
+    backstage.io/techdocs-ref: "dir:."
+    argocd/app-name: "search"
+    argocd/namespace: "dev"
+    grafana/dashboard-selector: 'service="search"'
+    grafana/alert-label-selector: 'service="search"'
+    micro-demo.io/system: "library-platform"
+  links:
+    - title: "Grafana dashboard"
+      url: http://localhost:3000/d/micro-demo-services?var-service=search
+    - title: "ArgoCD application"
+      url: http://localhost:8080/applications/search
+    - title: "OpenAPI 3.1"
+      url: http://localhost:8000/api/search/v3/api-docs
+    - title: "Readiness"
+      url: http://localhost:8000/api/search/actuator/health/readiness
+    - title: "Search API"
+      url: http://localhost:8000/api/search/books?q=clean
+spec:
+  type: service
+  owner: library-team
+  lifecycle: production
+  system: library-platform
+  dependsOn:
+    - resource:meilisearch
+    - component:redpanda
+    - component:catalog

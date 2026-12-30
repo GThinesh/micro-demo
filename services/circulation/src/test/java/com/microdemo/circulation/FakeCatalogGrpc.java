@@ -73,6 +73,10 @@ final class FakeCatalogGrpc {
         return copies == null ? List.of() : copies.stream().map(copy -> copy.id).toList();
     }
 
+    synchronized boolean hasBook(UUID bookId) {
+        return books.containsKey(bookId);
+    }
+
     synchronized int availableCount(UUID bookId) {
         List<CopyState> copies = books.get(bookId);
         return copies == null ? 0 : (int) copies.stream().filter(copy -> copy.available).count();

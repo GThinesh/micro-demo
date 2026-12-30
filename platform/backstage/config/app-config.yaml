@@ -1,0 +1,116 @@
+# Minimal Backstage configuration for the Library Developer Portal.
+# Plugins: Catalog, Scaffolder, TechDocs. The generated Backstage app copies this
+# file into its app root (see scripts/backstage-sync.sh) and runs from the Windows
+# host with capped Node heap so it stays outside the WSL memory cap.
+app:
+  title: Library Developer Portal
+  baseUrl: http://localhost:3000
+  packages: all
+  extensions:
+    # Make the software catalog the landing page so the portal lists every
+    # component as soon as it starts.
+    - page:catalog:
+        config:
+          path: /
+
+organization:
+  name: Library Platform
+
+backend:
+  baseUrl: http://localhost:7007
+  listen:
+    port: 7007
+  csp:
+    connect-src: ["'self'", 'http:', 'https:']
+  cors:
+    origin: http://localhost:3000
+    methods: [GET, HEAD, PATCH, POST, PUT, DELETE]
+    credentials: true
+  database:
+    # In-memory SQLite keeps the host-process portal light and disposable;
+    # the catalog is re-ingested from the repository on every start.
+    client: better-sqlite3
+    connection: ':memory:'
+
+# GitHub integration for publish:github (repository/PR creation) is written to
+# app-config.local.yaml by scripts/backstage-sync.sh when GITHUB_TOKEN is
+# exported. Without it the catalog, TechDocs and template rendering still work;
+# only the GitHub publish step needs the token.
+
+auth:
+  providers:
+    guest: {}
+
+# TechDocs builds locally with mkdocs + mkdocs-techdocs-core on the host.
+techdocs:
+  builder: local
+  generator:
+    runIn: local
+  publisher:
+    type: local
+
+scaffolder:
+  defaultAuthor:
+    name: Library Platform Bot
+    email: platform-bot@micro-demo.local
+
+catalog:
+  import:
+    entityFilename: catalog-info.yaml
+    pullRequestBranchName: backstage-integration
+  rules:
+    - allow: [Domain, System, Group, User, Component, Resource, Template, Location]
+  locations:
+    # File locations are resolved relative to the backend process
+    # (packages/backend), so ../../catalog maps to the app root catalog copy
+    # that scripts/backstage-sync.sh refreshes from platform/backstage/catalog.
+    - type: file
+      target: ../../catalog/org.yaml
+    - type: file
+      target: ../../catalog/components/catalog/catalog-info.yaml
+    - type: file
+      target: ../../catalog/components/search/catalog-info.yaml
+    - type: file
+      target: ../../catalog/components/members/catalog-info.yaml
+    - type: file
+      target: ../../catalog/components/circulation/catalog-info.yaml
+    - type: file
+      target: ../../catalog/components/fines/catalog-info.yaml
+    - type: file
+      target: ../../catalog/components/notifications/catalog-info.yaml
+    - type: file
+      target: ../../catalog/components/bff/catalog-info.yaml
+    - type: file
+      target: ../../catalog/components/frontend/catalog-info.yaml
+    - type: file
+      target: ../../catalog/components/kong/catalog-info.yaml
+    - type: file
+      target: ../../catalog/components/keycloak/catalog-info.yaml
+    - type: file
+      target: ../../catalog/components/redpanda/catalog-info.yaml
+    - type: file
+      target: ../../catalog/components/observability/catalog-info.yaml
+    - type: file
+      target: ../../catalog/components/argocd/catalog-info.yaml
+    - type: file
+      target: ../../catalog/components/backstage/catalog-info.yaml
+    - type: file
+      target: ../../catalog/resources/postgres/catalog-info.yaml
+    - type: file
+      target: ../../catalog/resources/redis/catalog-info.yaml
+    - type: file
+      target: ../../catalog/resources/meilisearch/catalog-info.yaml
+    - type: file
+      target: ../../catalog/resources/minio/catalog-info.yaml
+    - type: file
+      target: ../../catalog/resources/mailpit/catalog-info.yaml
+    - type: file
+      target: ../../catalog/resources/vault/catalog-info.yaml
+    # Golden-path Software Template for the Reviews service.
+    - type: file
+      target: ../../templates/reviews-service/template.yaml
+      rules:
+        - allow: [Template]
+
+permission:
+  enabled: false

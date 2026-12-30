@@ -14,7 +14,7 @@ EVENT_TIMEOUT_MS="${EVENT_TIMEOUT_MS:-8000}"
 TOPIC="${FINES_EVENTS_TOPIC:-fines.events}"
 
 kubectl -n dev rollout status deployment/fines --timeout=30s >/dev/null
-kubectl -n dev exec deployment/fines -- \
+MSYS_NO_PATHCONV=1 kubectl -n dev exec deployment/fines -- \
   java -Dloader.main=com.microdemo.fines.tools.FinesEventVerifier \
   -cp /app/app.jar org.springframework.boot.loader.launch.PropertiesLauncher \
   --bootstrap redpanda.redpanda.svc.cluster.local:9092 \

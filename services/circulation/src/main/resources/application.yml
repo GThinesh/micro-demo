@@ -17,6 +17,12 @@ spring:
   flyway:
     enabled: true
     locations: classpath:db/migration
+  data:
+    redis:
+      host: ${SPRING_DATA_REDIS_HOST:localhost}
+      port: ${SPRING_DATA_REDIS_PORT:6379}
+      timeout: ${SPRING_DATA_REDIS_TIMEOUT:500ms}
+      connect-timeout: ${SPRING_DATA_REDIS_CONNECT_TIMEOUT:500ms}
   security:
     oauth2:
       resourceserver:
@@ -27,6 +33,26 @@ circulation:
   issuer: ${CIRCULATION_ISSUER:http://localhost:8000/auth/realms/library}
   loan-days: ${CIRCULATION_LOAN_DAYS:14}
   max-active-loans: ${CIRCULATION_MAX_ACTIVE_LOANS:5}
+  hold-pickup-days: ${CIRCULATION_HOLD_PICKUP_DAYS:3}
+  holds:
+    lock-ttl-ms: ${CIRCULATION_HOLD_LOCK_TTL_MS:5000}
+    lock-wait-ms: ${CIRCULATION_HOLD_LOCK_WAIT_MS:2000}
+    expiry-poll-interval-ms: ${CIRCULATION_HOLD_EXPIRY_POLL_INTERVAL_MS:60000}
+    expiry-enabled: ${CIRCULATION_HOLD_EXPIRY_ENABLED:true}
+  audit:
+    fine-events-topic: ${AUDIT_FINE_EVENTS_TOPIC:fines.events}
+    fine-events-group-id: ${AUDIT_FINE_EVENTS_GROUP_ID:circulation-audit-fines}
+    consumer-enabled: ${AUDIT_CONSUMER_ENABLED:true}
+    poll-interval-ms: ${AUDIT_CONSUMER_POLL_INTERVAL_MS:500}
+    anchor:
+      enabled: ${AUDIT_ANCHOR_ENABLED:true}
+      interval-ms: ${AUDIT_ANCHOR_INTERVAL_MS:86400000}
+      endpoint: ${S3_ENDPOINT:http://localhost:9000}
+      access-key: ${S3_ACCESS_KEY:minio}
+      secret-key: ${S3_SECRET_KEY:}
+      bucket: ${AUDIT_ANCHOR_BUCKET:audit-anchors}
+      region: ${S3_REGION:us-east-1}
+      prefix: ${AUDIT_ANCHOR_PREFIX:audit-anchors/}
   members:
     base-url: ${MEMBERS_BASE_URL:http://members.dev.svc.cluster.local:8080/api/members}
     timeout-ms: ${MEMBERS_TIMEOUT_MS:3000}
@@ -56,6 +82,10 @@ springdoc:
     path: /swagger-ui.html
 
 management:
+  health:
+    redis:
+      # Redis only guards hold-placement locking; loans/returns stay ready if it is down.
+      enabled: false
   endpoints:
     web:
       exposure:

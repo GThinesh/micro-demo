@@ -1,0 +1,46 @@
+apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata:
+  name: verify-micro-demo-images
+  annotations:
+    policies.kyverno.io/title: Verify signed micro-demo images
+    policies.kyverno.io/category: Software Supply Chain Security
+    policies.kyverno.io/severity: high
+    policies.kyverno.io/subject: Pod
+    policies.kyverno.io/description: >-
+      Requires every micro-demo workload image from the local kind registry or
+      GHCR to carry a valid cosign key-based signature. The public key is read
+      from a Secret named cosign-pub (key cosign.pub) in the kyverno namespace;
+      scripts/kyverno-install.sh syncs it from the git-ignored local key pair or
+      from the CI public key. Unsigned images are rejected at admission.
+spec:
+  validationFailureAction: Enforce
+  background: false
+  failurePolicy: Fail
+  rules:
+    - name: verify-cosign-signature
+      match:
+        any:
+          - resources:
+              kinds:
+                - Pod
+      verifyImages:
+        - imageReferences:
+            - "localhost:5001/micro-demo/*"
+            - "ghcr.io/*/micro-demo/*"
+          failureAction: Enforce
+          attestors:
+            - entries:
+                - keys:
+                    # Secret kyverno/cosign-pub must contain key cosign.pub
+                    publicKeys: "k8s://kyverno/cosign-pub"
+                    rekor:
+                      # Signatures are produced offline with a key pair and no
+                      # Rekor upload (see platform/delivery/supply-chain/cosign-offline-signing-config.json).
+                      ignoreTlog: true
+          imageRegistryCredentials:
+            # kind-registry (localhost:5001) is plain HTTP inside the demo.
+            allowInsecureRegistry: true
+          mutateDigest: true
+          verifyDigest: true
+          required: true

@@ -1,0 +1,42 @@
+apiVersion: backstage.io/v1alpha1
+kind: Domain
+metadata:
+  name: library
+  title: Library
+  description: Library lending domain — books, members, circulation, fines and notifications.
+spec:
+  owner: library-team
+---
+apiVersion: backstage.io/v1alpha1
+kind: System
+metadata:
+  name: library-platform
+  title: Library Microservices Platform
+  description: The library microservices showcase running on the local kind cluster and GitOps delivery pipeline.
+spec:
+  owner: library-team
+  domain: library
+---
+apiVersion: backstage.io/v1alpha1
+kind: Group
+metadata:
+  name: library-team
+  title: Library Domain Team
+  description: Owns the Catalog, Members, Circulation, Fines, Notifications, Search, BFF and Frontend components.
+spec:
+  type: team
+  profile:
+    displayName: Library Domain Team
+  children: []
+---
+apiVersion: backstage.io/v1alpha1
+kind: Group
+metadata:
+  name: platform-team
+  title: Platform Team
+  description: Owns the gateway, identity, event backbone, observability, GitOps and developer portal.
+spec:
+  type: team
+  profile:
+    displayName: Platform Team
+  children: []

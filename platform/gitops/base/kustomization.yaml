@@ -1,0 +1,15 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+# Reuses the service-owned manifests in place (no copies); overlays patch them
+# per environment. Local builds need --load-restrictor=LoadRestrictionsNone
+# because this base references paths outside platform/gitops; ArgoCD gets the
+# same flag through platform/gitops/argocd/argocd-cm.yaml.
+resources:
+  - ../../../services/catalog/k8s/catalog.yaml
+  - ../../../services/search/k8s/search.yaml
+  - ../../../services/members/k8s/members.yaml
+  - ../../../services/circulation/k8s/circulation.yaml
+  - ../../../services/fines/k8s/fines.yaml
+  - ../../../services/notifications/k8s/notifications.yaml
+  - ../../../services/bff/k8s/bff.yaml
+  - ../../../frontend/k8s/frontend.yaml

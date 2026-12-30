@@ -1,0 +1,5 @@
+site_name: Catalog Service
+nav:
+  - Overview: index.md
+plugins:
+  - techdocs-core

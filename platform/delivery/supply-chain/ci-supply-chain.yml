@@ -1,0 +1,62 @@
+# Merge this job into .github/workflows/ci.yml (do not keep this file as a
+# second workflow). It runs after the existing services/frontend jobs have
+# pushed images to GHCR on main. Configure the repository secrets first:
+#   COSIGN_PRIVATE_KEY  - contents of platform/delivery/supply-chain/keys/cosign.key
+#   COSIGN_PASSWORD     - password protecting that private key
+# Optional: COSIGN_PUBLIC_KEY (cosign.pub) for bootstrapping Kyverno on a cluster.
+  supply-chain:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    needs: [services, frontend]
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        service: [catalog, search, members, circulation, fines, notifications, bff, frontend]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install cosign
+        uses: sigstore/cosign-installer@v3
+
+      - name: Install Trivy
+        uses: aquasecurity/setup-trivy@v0.2
+
+      - name: Install Syft
+        uses: anchore/sbom-action/download-syft@v0
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Resolve image reference
+        id: image
+        run: |
+          owner="${GITHUB_REPOSITORY_OWNER,,}"
+          echo "ref=ghcr.io/${owner}/micro-demo/${{ matrix.service }}:${GITHUB_SHA}" >> "$GITHUB_OUTPUT"
+
+      - name: Trivy scan, Syft SBOM, cosign sign, publish SBOM
+        env:
+          COSIGN_KEY: env://COSIGN_PRIVATE_KEY
+          COSIGN_PRIVATE_KEY: ${{ secrets.COSIGN_PRIVATE_KEY }}
+          COSIGN_PASSWORD: ${{ secrets.COSIGN_PASSWORD }}
+          TRIVY_SEVERITY: CRITICAL,HIGH
+          TRIVY_IGNORE_UNFIXED: "1"
+          TRIVY_EXIT_CODE: "1"
+          SUPPLY_CHAIN_PUBLISH_SBOM: "1"
+          SUPPLY_CHAIN_OUT_DIR: supply-chain-artifacts
+        run: bash scripts/supply-chain-gate.sh "${{ steps.image.outputs.ref }}"
+
+      - name: Upload scan results and SBOM evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: supply-chain-${{ matrix.service }}
+          path: supply-chain-artifacts/
+          if-no-files-found: warn
+          retention-days: 30

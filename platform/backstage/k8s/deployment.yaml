@@ -1,0 +1,71 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: backstage
+  namespace: backstage
+  labels:
+    app: backstage
+    app.kubernetes.io/part-of: micro-demo
+    app.kubernetes.io/component: idp
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: backstage
+  template:
+    metadata:
+      labels:
+        app: backstage
+        app.kubernetes.io/part-of: micro-demo
+        app.kubernetes.io/component: idp
+        istio.io/dataplane-mode: ambient
+    spec:
+      containers:
+        - name: backstage
+          # Built from the generated app (packages/backend/Dockerfile) on the host:
+          # podman build -t localhost:5001/micro-demo/backstage:idp -f packages/backend/Dockerfile .
+          image: localhost:5001/micro-demo/backstage:idp
+          imagePullPolicy: Always
+          ports:
+            - name: http
+              containerPort: 7007
+          env:
+            - name: NODE_ENV
+              value: production
+            - name: NODE_OPTIONS
+              value: --max-old-space-size=768
+          volumeMounts:
+            - name: config
+              mountPath: /app/app-config.production.yaml
+              subPath: app-config.production.yaml
+              readOnly: true
+            - name: data
+              mountPath: /tmp
+          readinessProbe:
+            httpGet:
+              path: /healthcheck
+              port: http
+            initialDelaySeconds: 20
+            periodSeconds: 10
+            failureThreshold: 12
+          livenessProbe:
+            httpGet:
+              path: /healthcheck
+              port: http
+            initialDelaySeconds: 60
+            periodSeconds: 20
+            timeoutSeconds: 5
+            failureThreshold: 6
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              cpu: 1000m
+              memory: 1Gi
+      volumes:
+        - name: config
+          configMap:
+            name: backstage-config
+        - name: data
+          emptyDir: {}

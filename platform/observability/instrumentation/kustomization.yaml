@@ -1,0 +1,11 @@
+# Kustomize Component that adds the OpenTelemetry/metrics/structured-logging
+# environment and Prometheus pod annotations to the dev service Deployments.
+# Include this component in a kustomization that owns the dev service manifests
+# (services/pom.xml and application.yml must carry the Actuator/Micrometer OTel
+# dependencies described in docs/observability.md), or use the additive
+# scripts/observability-instrument.sh which patches the live Deployments
+# without editing shared files.
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+patches:
+  - path: patches/service-instrumentation-patch.yaml

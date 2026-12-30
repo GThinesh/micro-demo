@@ -1,0 +1,87 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: backstage-config
+  namespace: backstage
+  labels:
+    app.kubernetes.io/part-of: micro-demo
+    app.kubernetes.io/component: idp
+data:
+  # Optional in-cluster mode. The default way to run Backstage is the capped
+  # host Node process started by scripts/backstage-up.sh; this config lets the
+  # optional IDP layer run inside the cluster with a memory cap instead.
+  app-config.production.yaml: |
+    app:
+      baseUrl: http://localhost:7007
+    backend:
+      baseUrl: http://localhost:7007
+      listen:
+        port: 7007
+        host: 0.0.0.0
+      database:
+        client: better-sqlite3
+        connection: /tmp/backstage.sqlite
+    auth:
+      providers:
+        guest: {}
+    techdocs:
+      builder: local
+      generator:
+        runIn: local
+      publisher:
+        type: local
+    catalog:
+      import:
+        entityFilename: catalog-info.yaml
+        pullRequestBranchName: backstage-integration
+      rules:
+        - allow: [Domain, System, Group, User, Component, Resource, Template, Location]
+      locations:
+        - type: file
+          target: ../../catalog/org.yaml
+        - type: file
+          target: ../../catalog/components/catalog/catalog-info.yaml
+        - type: file
+          target: ../../catalog/components/search/catalog-info.yaml
+        - type: file
+          target: ../../catalog/components/members/catalog-info.yaml
+        - type: file
+          target: ../../catalog/components/circulation/catalog-info.yaml
+        - type: file
+          target: ../../catalog/components/fines/catalog-info.yaml
+        - type: file
+          target: ../../catalog/components/notifications/catalog-info.yaml
+        - type: file
+          target: ../../catalog/components/bff/catalog-info.yaml
+        - type: file
+          target: ../../catalog/components/frontend/catalog-info.yaml
+        - type: file
+          target: ../../catalog/components/kong/catalog-info.yaml
+        - type: file
+          target: ../../catalog/components/keycloak/catalog-info.yaml
+        - type: file
+          target: ../../catalog/components/redpanda/catalog-info.yaml
+        - type: file
+          target: ../../catalog/components/observability/catalog-info.yaml
+        - type: file
+          target: ../../catalog/components/argocd/catalog-info.yaml
+        - type: file
+          target: ../../catalog/components/backstage/catalog-info.yaml
+        - type: file
+          target: ../../catalog/resources/postgres/catalog-info.yaml
+        - type: file
+          target: ../../catalog/resources/redis/catalog-info.yaml
+        - type: file
+          target: ../../catalog/resources/meilisearch/catalog-info.yaml
+        - type: file
+          target: ../../catalog/resources/minio/catalog-info.yaml
+        - type: file
+          target: ../../catalog/resources/mailpit/catalog-info.yaml
+        - type: file
+          target: ../../catalog/resources/vault/catalog-info.yaml
+        - type: file
+          target: ../../templates/reviews-service/template.yaml
+          rules:
+            - allow: [Template]
+    permission:
+      enabled: false

@@ -1,0 +1,5 @@
+site_name: Kong API Gateway
+nav:
+  - Overview: index.md
+plugins:
+  - techdocs-core

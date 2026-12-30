@@ -10,6 +10,7 @@ import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -65,8 +66,9 @@ public class FinesController {
             description = "Records a payment for the full outstanding balance, marks the fine PAID and "
                     + "emits fine.paid. Owner or librarian/admin only; a paid fine returns 409.")
     public FineResponse payFine(@PathVariable UUID id,
-                                @AuthenticationPrincipal Jwt jwt) {
-        return finesService.payFine(id, jwt);
+                                @AuthenticationPrincipal Jwt jwt,
+                                @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey) {
+        return finesService.payFine(id, jwt, idempotencyKey);
     }
 
     @PostMapping("/accrual/run")

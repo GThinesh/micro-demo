@@ -1,0 +1,46 @@
+{
+  "consumer": {
+    "name": "circulation-service"
+  },
+  "provider": {
+    "name": "catalog-service"
+  },
+  "transport": "grpc",
+  "service": "catalog.v1.CatalogInventory",
+  "interactions": [
+    {
+      "description": "ReserveCopies reserves available copies",
+      "request": {
+        "method": "ReserveCopies",
+        "message": "ReserveCopiesRequest",
+        "fields": {
+          "book_id": "string",
+          "count": "int32"
+        }
+      },
+      "response": {
+        "message": "ReserveCopiesResponse",
+        "fields": {
+          "copy_ids": "repeated string"
+        }
+      }
+    },
+    {
+      "description": "ReleaseCopies releases reserved copies",
+      "request": {
+        "method": "ReleaseCopies",
+        "message": "ReleaseCopiesRequest",
+        "fields": {
+          "book_id": "string",
+          "copy_ids": "repeated string"
+        }
+      },
+      "response": {
+        "message": "ReleaseCopiesResponse",
+        "fields": {
+          "released": "int32"
+        }
+      }
+    }
+  ]
+}

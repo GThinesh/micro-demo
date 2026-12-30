@@ -2,9 +2,11 @@ import { useEffect, useState } from 'react';
 import { completeLogin, displayName, primaryRole } from './auth';
 import { AuthProvider, useAuth } from './auth-context';
 import { navigate, usePathname } from './navigation';
+import { AuditPage } from './pages/AuditPage';
 import { BookDetailPage } from './pages/BookDetailPage';
 import { CatalogPage } from './pages/CatalogPage';
 import { FinesPage } from './pages/FinesPage';
+import { HoldsPage } from './pages/HoldsPage';
 import { LoansPage } from './pages/LoansPage';
 import { MembersPage } from './pages/MembersPage';
 import { NotificationsPage } from './pages/NotificationsPage';
@@ -113,6 +115,17 @@ function NavLinks() {
       )}
       {user && (
         <a
+          href="/holds"
+          onClick={(event) => {
+            event.preventDefault();
+            navigate('/holds');
+          }}
+        >
+          Holds
+        </a>
+      )}
+      {user && (
+        <a
           href="/fines"
           onClick={(event) => {
             event.preventDefault();
@@ -155,6 +168,17 @@ function NavLinks() {
           Members
         </a>
       )}
+      {user && canManageMembers && (
+        <a
+          href="/audit"
+          onClick={(event) => {
+            event.preventDefault();
+            navigate('/audit');
+          }}
+        >
+          Audit
+        </a>
+      )}
     </nav>
   );
 }
@@ -170,6 +194,9 @@ function AppRoutes() {
   if (pathname === '/loans') {
     return <LoansPage />;
   }
+  if (pathname === '/holds') {
+    return <HoldsPage />;
+  }
   if (pathname === '/fines') {
     return <FinesPage />;
   }
@@ -178,6 +205,9 @@ function AppRoutes() {
   }
   if (pathname === '/members') {
     return <MembersPage />;
+  }
+  if (pathname === '/audit') {
+    return <AuditPage />;
   }
   const detailMatch = /^\/books\/([^/]+)$/.exec(pathname);
   const bookId = detailMatch ? safeDecode(detailMatch[1]) : null;

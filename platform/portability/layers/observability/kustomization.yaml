@@ -1,0 +1,7 @@
+# Observability profile layer: marker plus the platform/observability stack
+# (OTel Collector, Prometheus, Grafana, Loki, Tempo, dashboards).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - layer.yaml
+  - ../../../../platform/observability

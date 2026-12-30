@@ -40,16 +40,18 @@ public class FinesService {
     private final FineRepository repository;
     private final FineLedgerService ledger;
     private final MembersClient members;
+    private final IdempotencyService idempotency;
     private final FinePolicy policy;
     private final Clock clock;
     private final boolean accrualEnabled;
 
     public FinesService(FineRepository repository, FineLedgerService ledger, MembersClient members,
-                        FinePolicy policy, Clock clock,
+                        IdempotencyService idempotency, FinePolicy policy, Clock clock,
                         @Value("${fines.accrual.enabled:true}") boolean accrualEnabled) {
         this.repository = repository;
         this.ledger = ledger;
         this.members = members;
+        this.idempotency = idempotency;
         this.policy = policy;
         this.clock = clock;
         this.accrualEnabled = accrualEnabled;
@@ -182,7 +184,12 @@ public class FinesService {
         return FineResponse.from(fine);
     }
 
-    public FineResponse payFine(UUID fineId, Jwt jwt) {
+    public FineResponse payFine(UUID fineId, Jwt jwt, String idempotencyKey) {
+        return idempotency.execute("pay-fine:" + fineId, actor(jwt), idempotencyKey, 200,
+                FineResponse.class, () -> payFineInternal(fineId, jwt));
+    }
+
+    private FineResponse payFineInternal(UUID fineId, Jwt jwt) {
         FineRecord fine = repository.findFineById(fineId)
                 .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Fine " + fineId + " not found"));
         assertOwnerOrStaff(fine, jwt);

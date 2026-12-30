@@ -441,6 +441,45 @@ class NotificationsApiIntegrationTest {
     }
 
     @Test
+    void holdReadyAndExpiredEventsCreateInboxEntriesAndEmails() throws Exception {
+        UUID readyHoldId = UUID.randomUUID();
+        UUID expiredHoldId = UUID.randomUUID();
+        UUID bookId = UUID.randomUUID();
+        String readyEvent = UUID.randomUUID().toString();
+        String expiredEvent = UUID.randomUUID().toString();
+        String deadline = "2026-04-03T12:00:00Z";
+
+        events.publishHoldEvent(readyEvent, "hold.ready", MEMBER1_ID, readyHoldId, bookId,
+                UUID.randomUUID(), deadline, "READY");
+        events.publishHoldEvent(expiredEvent, "hold.expired", MEMBER1_ID, expiredHoldId, bookId,
+                UUID.randomUUID(), deadline, "EXPIRED");
+
+        JsonNode ready = awaitEmailSent("member1", member1Token, readyEvent);
+        assertThat(ready.path("eventType").asText()).isEqualTo("hold.ready");
+        assertThat(ready.path("title").asText()).isEqualTo("Hold ready for pickup");
+        assertThat(ready.path("body").asText())
+                .contains(readyHoldId.toString().substring(0, 8))
+                .contains(bookId.toString().substring(0, 8))
+                .contains(deadline);
+        assertThat(ready.path("emailStatus").asText()).isEqualTo("SENT");
+
+        JsonNode expired = awaitEmailSent("member1", member1Token, expiredEvent);
+        assertThat(expired.path("eventType").asText()).isEqualTo("hold.expired");
+        assertThat(expired.path("title").asText()).isEqualTo("Hold expired");
+        assertThat(expired.path("body").asText())
+                .contains(expiredHoldId.toString().substring(0, 8))
+                .contains("next member");
+
+        await("Mailpit received both hold emails", Duration.ofSeconds(10), () -> mailpitMessages().size() == 2);
+        List<String> subjects = new ArrayList<>();
+        for (JsonNode message : mailpitMessages()) {
+            assertThat(recipients(message)).containsExactly("member1@library.test");
+            subjects.add(field(message, "Subject", "subject"));
+        }
+        assertThat(subjects).containsExactlyInAnyOrder("Hold ready for pickup", "Hold expired");
+    }
+
+    @Test
     void duplicateDeliveryCreatesExactlyOneInboxEntryAndOneEmail() throws Exception {
         UUID fineId = UUID.randomUUID();
         UUID loanId = UUID.randomUUID();

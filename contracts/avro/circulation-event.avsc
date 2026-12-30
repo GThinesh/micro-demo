@@ -2,7 +2,7 @@
   "type": "record",
   "name": "CirculationEvent",
   "namespace": "com.microdemo.circulation.events",
-  "doc": "Circulation loan lifecycle event published to circulation.events. Top-level fields are the event envelope; payload carries the domain change without any member PII.",
+  "doc": "Circulation loan/hold lifecycle event published to circulation.events. Top-level fields are the event envelope; payload carries the domain change without any member PII.",
   "fields": [
     {
       "name": "eventId",
@@ -39,12 +39,12 @@
       "type": {
         "type": "record",
         "name": "CirculationEventPayload",
-        "doc": "Loan lifecycle change; deliberately excludes member username, email, phone and address",
+        "doc": "Loan/hold lifecycle change; deliberately excludes member username, email, phone and address",
         "fields": [
           {
             "name": "eventType",
             "type": "string",
-            "doc": "loan.borrowed or loan.returned"
+            "doc": "loan.borrowed, loan.returned, hold.ready or hold.expired"
           },
           {
             "name": "loanId",
@@ -85,6 +85,18 @@
             "name": "returnedAt",
             "type": ["null", "string"],
             "default": null
+          },
+          {
+            "name": "holdId",
+            "type": ["null", "string"],
+            "default": null,
+            "doc": "Hold id for hold.ready and hold.expired events"
+          },
+          {
+            "name": "expiresAt",
+            "type": ["null", "string"],
+            "default": null,
+            "doc": "ISO-8601 pickup deadline for a READY hold"
           }
         ]
       }

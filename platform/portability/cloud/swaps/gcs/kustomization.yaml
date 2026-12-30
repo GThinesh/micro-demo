@@ -1,0 +1,37 @@
+# Cloud portability component: swap MinIO for Google Cloud Storage.
+# Deletes the in-cluster MinIO StatefulSet/Service and points Catalog and
+# Circulation at GCS's S3-compatible XML API with HMAC credentials.
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+
+resources:
+  - gcs-config.yaml
+
+patches:
+  - target:
+      group: apps
+      version: v1
+      kind: StatefulSet
+      name: minio
+      namespace: dev
+    patch: |
+      $patch: delete
+      apiVersion: apps/v1
+      kind: StatefulSet
+      metadata:
+        name: minio
+        namespace: dev
+  - target:
+      version: v1
+      kind: Service
+      name: minio
+      namespace: dev
+    patch: |
+      $patch: delete
+      apiVersion: v1
+      kind: Service
+      metadata:
+        name: minio
+        namespace: dev
+  - path: patch-catalog.yaml
+  - path: patch-circulation.yaml

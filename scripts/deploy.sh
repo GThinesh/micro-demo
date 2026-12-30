@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Builds images from host-built artifacts, pushes to the local registry, and rolls
-# the catalog slice (Postgres, Keycloak, catalog, frontend, Kong routes) into dev.
+# the full service slice (Postgres, Keycloak, Redpanda, Meilisearch, Redis, MinIO,
+# Vault, Mailpit, catalog, search, members, circulation, fines, notifications,
+# frontend and Kong routes) into dev on the local Podman-backed kind cluster.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -34,6 +36,10 @@ if [ ! -f services/fines/target/fines.jar ]; then
 fi
 if [ ! -f services/notifications/target/notifications.jar ]; then
   echo "deploy: services/notifications/target/notifications.jar missing; run make build first" >&2
+  exit 1
+fi
+if [ ! -f services/bff/target/bff.jar ]; then
+  echo "deploy: services/bff/target/bff.jar missing; run make build first" >&2
   exit 1
 fi
 if [ ! -f frontend/dist/index.html ]; then
@@ -186,6 +192,8 @@ podman build -q -t "${IMAGE_BASE}/fines:${TAG}" -f services/fines/Dockerfile ser
 podman push -q --tls-verify=false "${IMAGE_BASE}/fines:${TAG}"
 podman build -q -t "${IMAGE_BASE}/notifications:${TAG}" -f services/notifications/Dockerfile services/notifications
 podman push -q --tls-verify=false "${IMAGE_BASE}/notifications:${TAG}"
+podman build -q -t "${IMAGE_BASE}/bff:${TAG}" -f services/bff/Dockerfile services/bff
+podman push -q --tls-verify=false "${IMAGE_BASE}/bff:${TAG}"
 podman build -q -t "${IMAGE_BASE}/frontend:${TAG}" -f frontend/Dockerfile frontend
 podman push -q --tls-verify=false "${IMAGE_BASE}/frontend:${TAG}"
 
@@ -212,7 +220,7 @@ trap 'rm -f "$KONG_TMP" "$KEYCLOAK_KEY_TMP"' EXIT
 echo "deploy: rendering Kong declarative config from Keycloak realm JWKS and partner API key"
 jwks_ready=0
 for _ in $(seq 1 30); do
-  if kubectl get --raw \
+  if MSYS_NO_PATHCONV=1 kubectl get --raw \
     "/api/v1/namespaces/dev/services/http:keycloak:8080/proxy/auth/realms/library/protocol/openid-connect/certs" \
     2>/dev/null | python3 scripts/jwks-public-key.py > "$KEYCLOAK_KEY_TMP" 2>/dev/null; then
     jwks_ready=1
@@ -264,6 +272,8 @@ kubectl apply -f services/circulation/k8s/circulation.yaml
 kubectl -n dev set image deployment/circulation circulation="${IMAGE_BASE}/circulation:${TAG}" >/dev/null
 kubectl apply -f services/notifications/k8s/notifications.yaml
 kubectl -n dev set image deployment/notifications notifications="${IMAGE_BASE}/notifications:${TAG}" >/dev/null
+kubectl apply -f services/bff/k8s/bff.yaml
+kubectl -n dev set image deployment/bff bff="${IMAGE_BASE}/bff:${TAG}" >/dev/null
 kubectl apply -f frontend/k8s/frontend.yaml
 kubectl -n dev set image deployment/frontend frontend="${IMAGE_BASE}/frontend:${TAG}" >/dev/null
 
@@ -276,6 +286,7 @@ kubectl -n dev rollout status deployment/members --timeout=240s
 kubectl -n dev rollout status deployment/fines --timeout=240s
 kubectl -n dev rollout status deployment/circulation --timeout=240s
 kubectl -n dev rollout status deployment/notifications --timeout=240s
+kubectl -n dev rollout status deployment/bff --timeout=240s
 kubectl -n dev rollout status deployment/frontend --timeout=120s
 kubectl -n kong rollout status deployment/kong --timeout=120s
 echo "deploy: catalog + search + members + fines + circulation + notifications slice is live behind Kong on http://localhost:${KONG_HOST_PORT}"

@@ -4,6 +4,7 @@ import com.microdemo.fines.events.CirculationEventSchema;
 import com.microdemo.fines.events.EventBackendException;
 import com.microdemo.fines.events.FineEventSchema;
 import com.microdemo.fines.events.SchemaRegistryClient;
+import com.microdemo.fines.tools.DlqInspector;
 import com.microdemo.fines.tools.FinesEventVerifier;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
@@ -151,7 +152,10 @@ class FinesApiIntegrationTest {
 
     @BeforeEach
     void resetState() {
-        jdbc.sql("TRUNCATE TABLE payments, fines, active_loan, processed_event, member_delinquency, outbox")
+        jdbc.sql("""
+                TRUNCATE TABLE payments, fines, active_loan, processed_event, member_delinquency,
+                outbox, idempotency_key
+                """)
                 .update();
         MEMBER_STATUS.put(MEMBER1_ID, "ACTIVE");
         MEMBER_STATUS.put(MEMBER2_ID, "ACTIVE");
@@ -313,6 +317,115 @@ class FinesApiIntegrationTest {
 
     private String accrualPath(Instant asOf) {
         return "/accrual/run?asOf=" + URLEncoder.encode(asOf.toString(), StandardCharsets.UTF_8);
+    }
+
+    private void publishRaw(String topic, byte[] value) throws Exception {
+        Map<String, Object> props = new LinkedHashMap<>();
+        props.put(ProducerConfig.BOOTSTRAP_SERVERS_CONFIG, bootstrapServers());
+        props.put(ProducerConfig.KEY_SERIALIZER_CLASS_CONFIG, StringSerializer.class.getName());
+        props.put(ProducerConfig.VALUE_SERIALIZER_CLASS_CONFIG, ByteArraySerializer.class.getName());
+        props.put(ProducerConfig.ACKS_CONFIG, "all");
+        try (KafkaProducer<String, byte[]> producer = new KafkaProducer<>(props)) {
+            producer.send(new ProducerRecord<>(topic, "raw-poison", value)).get(15, TimeUnit.SECONDS);
+        }
+    }
+
+    private void publishBorrowedWithoutDueAt(String eventId, UUID loanId, UUID memberId, UUID bookId,
+                                             UUID copyId) throws Exception {
+        awaitSchemaRegistry();
+        synchronized (FinesApiIntegrationTest.class) {
+            if (!circulationSchemaRegistered) {
+                String schemaJson = new ClassPathResource("avro/circulation-event.avsc")
+                        .getContentAsString(StandardCharsets.UTF_8);
+                circulationSchemaId = schemaRegistry.register("circulation.events-value", schemaJson);
+                circulationSchemaRegistered = true;
+            }
+        }
+        Schema schema = circulationEventSchema.schema();
+        GenericRecord payload = new GenericData.Record(schema.getField("payload").schema());
+        payload.put("eventType", "loan.borrowed");
+        payload.put("loanId", loanId.toString());
+        payload.put("memberId", memberId.toString());
+        payload.put("bookId", bookId.toString());
+        payload.put("copyId", copyId.toString());
+        payload.put("sagaId", UUID.randomUUID().toString());
+        payload.put("status", "ACTIVE");
+        payload.put("dueAt", null);
+        payload.put("returnedAt", null);
+        GenericRecord record = new GenericData.Record(schema);
+        record.put("eventId", eventId);
+        record.put("occurredAt", Instant.now().toString());
+        record.put("actor", "system");
+        record.put("correlationId", "corr-" + loanId);
+        record.put("traceparent", TRACE);
+        record.put("schemaVersion", 1);
+        record.put("payload", payload);
+        byte[] value = encodeFramed(record, circulationSchemaId());
+        Map<String, Object> props = new LinkedHashMap<>();
+        props.put(ProducerConfig.BOOTSTRAP_SERVERS_CONFIG, bootstrapServers());
+        props.put(ProducerConfig.KEY_SERIALIZER_CLASS_CONFIG, StringSerializer.class.getName());
+        props.put(ProducerConfig.VALUE_SERIALIZER_CLASS_CONFIG, ByteArraySerializer.class.getName());
+        props.put(ProducerConfig.ACKS_CONFIG, "all");
+        try (KafkaProducer<String, byte[]> producer = new KafkaProducer<>(props)) {
+            producer.send(new ProducerRecord<>("circulation.events", loanId.toString(), value))
+                    .get(15, TimeUnit.SECONDS);
+        }
+    }
+
+    private boolean matchesEvent(ConsumerRecord<String, byte[]> record, String eventId) {
+        try {
+            return eventId.equals(circulationEventSchema
+                    .decode(record.value(), schemaRegistry::fetchSchema).eventId());
+        } catch (RuntimeException error) {
+            return false;
+        }
+    }
+
+    private static String header(ConsumerRecord<String, byte[]> record, String name) {
+        var header = record.headers().lastHeader(name);
+        return header == null || header.value() == null
+                ? null
+                : new String(header.value(), StandardCharsets.UTF_8);
+    }
+
+    private List<ConsumerRecord<String, byte[]>> awaitTopicRecords(
+            String topic, Predicate<List<ConsumerRecord<String, byte[]>>> done, Duration timeout)
+            throws Exception {
+        Map<String, Object> props = new LinkedHashMap<>();
+        props.put(ConsumerConfig.BOOTSTRAP_SERVERS_CONFIG, bootstrapServers());
+        props.put(ConsumerConfig.GROUP_ID_CONFIG, "fines-dlq-test-" + UUID.randomUUID());
+        props.put(ConsumerConfig.AUTO_OFFSET_RESET_CONFIG, "earliest");
+        props.put(ConsumerConfig.ENABLE_AUTO_COMMIT_CONFIG, false);
+        props.put(ConsumerConfig.KEY_DESERIALIZER_CLASS_CONFIG, StringDeserializer.class.getName());
+        props.put(ConsumerConfig.VALUE_DESERIALIZER_CLASS_CONFIG, ByteArrayDeserializer.class.getName());
+        long deadline = System.currentTimeMillis() + timeout.toMillis();
+        Map<String, ConsumerRecord<String, byte[]>> unique = new LinkedHashMap<>();
+        try (KafkaConsumer<String, byte[]> consumer = new KafkaConsumer<>(props)) {
+            boolean assigned = false;
+            while (System.currentTimeMillis() < deadline) {
+                if (!assigned) {
+                    List<TopicPartition> partitions = consumer.partitionsFor(topic).stream()
+                            .map(info -> new TopicPartition(info.topic(), info.partition()))
+                            .toList();
+                    if (partitions.isEmpty()) {
+                        Thread.sleep(200);
+                        continue;
+                    }
+                    consumer.assign(partitions);
+                    consumer.seekToBeginning(partitions);
+                    assigned = true;
+                }
+                ConsumerRecords<String, byte[]> records = consumer.poll(Duration.ofMillis(300));
+                for (ConsumerRecord<String, byte[]> record : records) {
+                    unique.putIfAbsent(record.topic() + "-" + record.partition() + "-" + record.offset(), record);
+                }
+                List<ConsumerRecord<String, byte[]>> snapshot = new ArrayList<>(unique.values());
+                if (done.test(snapshot)) {
+                    return snapshot;
+                }
+            }
+        }
+        throw new AssertionError("Timed out waiting for records on topic " + topic);
     }
 
     private void publishBorrowed(UUID loanId, UUID memberId, UUID bookId, UUID copyId, Instant dueAt)
@@ -806,6 +919,134 @@ class FinesApiIntegrationTest {
                 SELECT actor FROM payments WHERE fine_id = :fineId
                 """).param("fineId", UUID.fromString(fine2Id)).query().singleRow();
         assertThat(staffPayment.get("actor")).isEqualTo("librarian1");
+    }
+
+    @Test
+    void payWithIdempotencyKeyReplaysOriginalOutcomeWithoutDoublePayment() throws Exception {
+        UUID loanId = UUID.randomUUID();
+        Instant dueAt = Instant.parse("2026-01-01T00:00:00Z");
+        publishBorrowed(loanId, MEMBER1_ID, UUID.randomUUID(), UUID.randomUUID(), dueAt);
+        awaitTrackedLoan(loanId, Duration.ofSeconds(20));
+        parse(send("POST", accrualPath(dueAt.plus(Duration.ofHours(60))), null,
+                FinesTestTokens.librarianToken()));
+        JsonNode fine = awaitFineForLoan(loanId, Duration.ofSeconds(20));
+        String fineId = fine.path("id").asText();
+        String member1 = FinesTestTokens.memberToken("member1");
+        Map<String, String> headers = Map.of("Idempotency-Key", "pay-" + fineId);
+
+        HttpResponse<String> first = send("POST", "/" + fineId + "/pay", null, member1, headers);
+        assertThat(first.statusCode()).as("body=%s", first.body()).isEqualTo(200);
+        JsonNode paid = parse(first);
+        assertThat(paid.path("status").asText()).isEqualTo("PAID");
+
+        HttpResponse<String> replay = send("POST", "/" + fineId + "/pay", null, member1, headers);
+        assertThat(replay.statusCode()).as("body=%s", replay.body()).isEqualTo(200);
+        JsonNode replayed = parse(replay);
+        assertThat(replayed.path("id").asText()).isEqualTo(fineId);
+        assertThat(replayed.path("status").asText()).isEqualTo("PAID");
+        assertThat(replayed.path("paidAmount").asLong()).isEqualTo(15);
+        assertThat(jdbc.sql("SELECT count(*) FROM payments WHERE fine_id = :fineId")
+                .param("fineId", UUID.fromString(fineId)).query(Long.class).single()).isEqualTo(1);
+        assertThat(jdbc.sql("""
+                SELECT count(*) FROM outbox
+                WHERE event_type = 'fine.paid' AND aggregate_id = :fineId
+                """).param("fineId", UUID.fromString(fineId)).query(Long.class).single()).isEqualTo(1);
+
+        assertThat(send("POST", "/" + fineId + "/pay", null, member1,
+                Map.of("Idempotency-Key", " ")).statusCode()).isEqualTo(400);
+        assertThat(send("POST", "/" + fineId + "/pay", null, member1,
+                Map.of("Idempotency-Key", "k".repeat(129))).statusCode()).isEqualTo(400);
+
+        HttpResponse<String> failed = send("POST", "/" + fineId + "/pay", null, member1,
+                Map.of("Idempotency-Key", "failed-pay-key"));
+        assertThat(failed.statusCode()).isEqualTo(409);
+        assertThat(jdbc.sql("""
+                SELECT count(*) FROM idempotency_key WHERE actor = 'member1' AND idempotency_key = 'failed-pay-key'
+                """).query(Long.class).single()).isZero();
+
+        jdbc.sql("""
+                INSERT INTO idempotency_key (command, actor, idempotency_key, response_status, response_body, created_at)
+                VALUES (:command, 'member1', 'inflight-key', 0, '', NOW())
+                """).param("command", "pay-fine:" + fineId).update();
+        HttpResponse<String> inflight = send("POST", "/" + fineId + "/pay", null, member1,
+                Map.of("Idempotency-Key", "inflight-key"));
+        assertThat(inflight.statusCode()).isEqualTo(409);
+        assertThat(parse(inflight).path("detail").asText()).contains("in progress");
+    }
+
+    @Test
+    void poisonCirculationEventRetriesViaRetryTopicThenDlqWithoutBlockingHealthyEvents() throws Exception {
+        UUID poisonLoan = UUID.randomUUID();
+        String poisonEventId = UUID.randomUUID().toString();
+        publishBorrowedWithoutDueAt(poisonEventId, poisonLoan, MEMBER1_ID, UUID.randomUUID(), UUID.randomUUID());
+
+        UUID healthyLoan = UUID.randomUUID();
+        String healthyEventId = UUID.randomUUID().toString();
+        Instant dueAt = Instant.parse("2026-02-01T00:00:00Z");
+        publishBorrowed(healthyEventId, healthyLoan, MEMBER2_ID, UUID.randomUUID(), UUID.randomUUID(), dueAt);
+
+        awaitTrackedLoan(healthyLoan, Duration.ofSeconds(20));
+
+        List<ConsumerRecord<String, byte[]>> retries = awaitTopicRecords("circulation.events.retry",
+                records -> records.stream().filter(record -> matchesEvent(record, poisonEventId)).count() >= 2,
+                Duration.ofSeconds(20));
+        List<String> attempts = retries.stream()
+                .filter(record -> matchesEvent(record, poisonEventId))
+                .map(record -> header(record, "retry-attempt"))
+                .toList();
+        assertThat(attempts).containsExactlyInAnyOrder("1", "2");
+
+        ConsumerRecord<String, byte[]> dlqRecord = awaitTopicRecords("circulation.events.dlq",
+                records -> records.stream().anyMatch(record -> matchesEvent(record, poisonEventId)),
+                Duration.ofSeconds(20)).stream()
+                .filter(record -> matchesEvent(record, poisonEventId))
+                .findFirst()
+                .orElseThrow();
+        assertThat(header(dlqRecord, "original-topic")).isEqualTo("circulation.events");
+        assertThat(header(dlqRecord, "attempts")).isEqualTo("2");
+        assertThat(header(dlqRecord, "max-retries")).isEqualTo("2");
+        assertThat(header(dlqRecord, "poison")).isEqualTo("false");
+        assertThat(header(dlqRecord, "error")).contains("dueAt");
+
+        Long poisonTracked = jdbc.sql("SELECT count(*) FROM active_loan WHERE loan_id = :loanId")
+                .param("loanId", poisonLoan).query(Long.class).single();
+        assertThat(poisonTracked).isZero();
+
+        publishRaw("circulation.events", new byte[]{1, 2, 3});
+        ConsumerRecord<String, byte[]> poisonDlq = awaitTopicRecords("circulation.events.dlq",
+                records -> records.stream().anyMatch(record -> java.util.Arrays.equals(
+                        record.value(), new byte[]{1, 2, 3})),
+                Duration.ofSeconds(20)).stream()
+                .filter(record -> java.util.Arrays.equals(record.value(), new byte[]{1, 2, 3}))
+                .findFirst()
+                .orElseThrow();
+        assertThat(header(poisonDlq, "poison")).isEqualTo("true");
+        assertThat(header(poisonDlq, "attempts")).isEqualTo("0");
+        assertThat(header(poisonDlq, "error")).contains("Avro");
+
+        int inspected = DlqInspector.run(new String[]{
+                "--bootstrap", bootstrapServers(),
+                "--schema-registry", schemaRegistryUrl,
+                "--topic", "circulation.events.dlq",
+                "--count", "50",
+                "--timeout-ms", "4000"
+        });
+        assertThat(inspected).isPositive();
+        int replayed = DlqInspector.run(new String[]{
+                "--bootstrap", bootstrapServers(),
+                "--schema-registry", schemaRegistryUrl,
+                "--topic", "circulation.events.dlq",
+                "--target-topic", "fines.test.replay",
+                "--count", "50",
+                "--timeout-ms", "4000",
+                "--replay"
+        });
+        assertThat(replayed).isPositive();
+
+        String returnedEventId = UUID.randomUUID().toString();
+        publishReturned(returnedEventId, healthyLoan, MEMBER2_ID, UUID.randomUUID(), UUID.randomUUID(),
+                dueAt, dueAt.plus(Duration.ofDays(2)));
+        awaitFineForLoan(healthyLoan, "member2", Duration.ofSeconds(20));
     }
 
     @Test

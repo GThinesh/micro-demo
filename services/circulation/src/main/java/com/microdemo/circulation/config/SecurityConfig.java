@@ -39,7 +39,8 @@ public class SecurityConfig {
                         .requestMatchers("/actuator/health/**", "/actuator/info", "/actuator/metrics/**").permitAll()
                         .requestMatchers("/v3/api-docs/**", "/swagger-ui/**", "/swagger-ui.html").permitAll()
                         .requestMatchers("/error").permitAll()
-                        .requestMatchers("/loans", "/loans/**", "/sagas/**")
+                        .requestMatchers("/audit", "/audit/**").hasAnyRole("librarian", "admin")
+                        .requestMatchers("/loans", "/loans/**", "/sagas/**", "/holds", "/holds/**")
                         .hasAnyRole("member", "librarian", "admin")
                         .anyRequest().denyAll())
                 .oauth2ResourceServer(oauth2 -> oauth2

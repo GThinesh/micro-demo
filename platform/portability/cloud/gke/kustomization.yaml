@@ -1,0 +1,61 @@
+# GKE zonal free-tier portability overlay.
+#
+# Renders the core showcase (platform data plane, Kong, Istio waypoint,
+# services, frontend) with the three free-tier cloud swaps:
+#   - GCS replaces the in-cluster MinIO StatefulSet/Service
+#   - Cloud SQL (via Cloud SQL Auth Proxy) replaces the local Postgres StatefulSet
+#   - Grafana Cloud free-tier telemetry is wired as a documented swap config
+# Images are retagged from the local kind registry (localhost:5001) to GHCR,
+# and pull policy is IfNotPresent since GHCR images are immutable per digest/tag.
+# All replicas stay at 1 for a single-node zonal cluster.
+#
+# Render:
+#   kubectl kustomize --load-restrictor=LoadRestrictionsNone platform/portability/cloud/gke
+#   scripts/portability-profiles.sh render gke [--tag <git-sha>]
+# See docs/portability.md for the GKE free-tier setup notes and explicit
+# placeholders to replace (PROJECT_ID, REGION, INSTANCE, HMAC secret).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+resources:
+  - ../../profiles/core
+
+components:
+  - ../swaps/gcs
+  - ../swaps/cloudsql
+  - ../swaps/grafana-cloud
+
+images:
+  - name: localhost:5001/micro-demo/catalog
+    newName: ghcr.io/gthinesh/micro-demo/catalog
+    newTag: latest
+  - name: localhost:5001/micro-demo/search
+    newName: ghcr.io/gthinesh/micro-demo/search
+    newTag: latest
+  - name: localhost:5001/micro-demo/members
+    newName: ghcr.io/gthinesh/micro-demo/members
+    newTag: latest
+  - name: localhost:5001/micro-demo/circulation
+    newName: ghcr.io/gthinesh/micro-demo/circulation
+    newTag: latest
+  - name: localhost:5001/micro-demo/fines
+    newName: ghcr.io/gthinesh/micro-demo/fines
+    newTag: latest
+  - name: localhost:5001/micro-demo/notifications
+    newName: ghcr.io/gthinesh/micro-demo/notifications
+    newTag: latest
+  - name: localhost:5001/micro-demo/bff
+    newName: ghcr.io/gthinesh/micro-demo/bff
+    newTag: latest
+  - name: localhost:5001/micro-demo/frontend
+    newName: ghcr.io/gthinesh/micro-demo/frontend
+    newTag: latest
+
+patches:
+  - target:
+      group: apps
+      version: v1
+      kind: Deployment
+      namespace: dev
+      labelSelector: "app in (catalog,search,members,circulation,fines,notifications,bff,frontend)"
+    path: patches/image-pull-policy.yaml

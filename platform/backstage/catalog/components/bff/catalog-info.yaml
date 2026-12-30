@@ -1,0 +1,35 @@
+apiVersion: backstage.io/v1alpha1
+kind: Component
+metadata:
+  name: bff
+  title: Backend-for-Frontend
+  description: 'Backend-for-frontend aggregation and JWT-validating proxy for the SPA.'
+  tags: [java, spring-boot, bff, oauth2]
+  annotations:
+    backstage.io/techdocs-ref: "dir:."
+    argocd/app-name: "bff"
+    argocd/namespace: "dev"
+    grafana/dashboard-selector: 'service="bff"'
+    grafana/alert-label-selector: 'service="bff"'
+    micro-demo.io/system: "library-platform"
+  links:
+    - title: "Grafana dashboard"
+      url: http://localhost:3000/d/micro-demo-services?var-service=bff
+    - title: "ArgoCD application"
+      url: http://localhost:8080/applications/bff
+    - title: "Home aggregate"
+      url: http://localhost:8000/api/bff/home
+    - title: "BFF proxy"
+      url: http://localhost:8000/api/bff/
+spec:
+  type: service
+  owner: library-team
+  lifecycle: production
+  system: library-platform
+  dependsOn:
+    - component:catalog
+    - component:circulation
+    - component:fines
+    - component:notifications
+    - component:members
+    - component:search

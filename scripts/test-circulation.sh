@@ -1,18 +1,23 @@
 #!/usr/bin/env bash
-# Runs circulation unit and Testcontainers integration tests inside WSL using
-# the rootless Podman socket as the container runtime.
+# Runs circulation unit and Testcontainers integration tests on the Windows host using
+# the local Podman machine's Docker-compatible API as the container runtime.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 
-SOCK="${XDG_RUNTIME_DIR}/podman/podman.sock"
-if [ ! -S "$SOCK" ]; then
-  systemctl --user start podman.socket
+if [ -z "${DOCKER_HOST:-}" ]; then
+  if command -v podman >/dev/null 2>&1 && podman machine inspect >/dev/null 2>&1; then
+    export DOCKER_HOST="npipe:////./pipe/podman-machine-default"
+  else
+    SOCK="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/podman/podman.sock"
+    if [ ! -S "$SOCK" ] && command -v systemctl >/dev/null 2>&1; then
+      systemctl --user start podman.socket
+    fi
+    export DOCKER_HOST="unix://${SOCK}"
+    export TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE="${SOCK}"
+  fi
 fi
-
-export DOCKER_HOST="unix://${SOCK}"
 export TESTCONTAINERS_RYUK_DISABLED=true
-export TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE="${SOCK}"
 
 mvn -B -f services/pom.xml -pl circulation -am test "$@"

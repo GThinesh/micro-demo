@@ -1,0 +1,6 @@
+# GHCR images are pulled by tag/digest from a registry, not the local kind
+# registry, so use IfNotPresent for the showcase workloads (all initially 1
+# replica; avoid forcing a registry round-trip on every node start).
+- op: replace
+  path: /spec/template/spec/containers/0/imagePullPolicy
+  value: IfNotPresent

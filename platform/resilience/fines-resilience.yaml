@@ -1,0 +1,27 @@
+# Mesh-level resilience policy for the Circulation -> Fines call.
+# Outlier detection ejects an unhealthy Fines endpoint; connection pool limits
+# bound concurrent/pending requests so a slow Fines instance cannot exhaust
+# Circulation threads. Applied by scripts/resilience-demo.sh.
+apiVersion: networking.istio.io/v1
+kind: DestinationRule
+metadata:
+  name: fines-resilience
+  namespace: dev
+  labels:
+    app.kubernetes.io/part-of: micro-demo
+spec:
+  host: fines.dev.svc.cluster.local
+  trafficPolicy:
+    connectionPool:
+      tcp:
+        maxConnections: 100
+        connectTimeout: 1s
+      http:
+        http1MaxPendingRequests: 50
+        http2MaxRequests: 100
+        maxRequestsPerConnection: 10
+    outlierDetection:
+      consecutive5xxErrors: 3
+      interval: 10s
+      baseEjectionTime: 30s
+      maxEjectionPercent: 100

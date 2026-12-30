@@ -1,0 +1,11 @@
+# Lean profile: OTel Collector (metrics only) + Prometheus + Grafana +
+# kafka-exporter. Loki and Tempo are removed to stay under a ~640 MiB limit;
+# metrics, RED dashboards, mesh mTLS, rules and alerts still work.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../../base
+patches:
+  - path: delete-optional.yaml
+  - path: otel-collector-lean-config.yaml
+  - path: grafana-datasources-lean.yaml

@@ -1,0 +1,10 @@
+# Full profile: core plus every optional layer. Use this on a host with enough
+# headroom; drop the observability/gitops/idp layers individually on smaller
+# machines (see docs/portability.md).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../core
+  - ../../layers/observability
+  - ../../layers/gitops
+  - ../../layers/idp

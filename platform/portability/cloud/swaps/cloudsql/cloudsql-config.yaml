@@ -1,0 +1,25 @@
+# Cloud SQL swap marker and operator notes. The in-cluster PostgreSQL
+# StatefulSet and its init ConfigMap are removed; the `postgres` Service is
+# re-pointed at the Cloud SQL Auth Proxy Deployment below, so every service
+# keeps its existing DB_URL (jdbc:postgresql://postgres:5432/<database>).
+# Create the databases/roles (`catalog`, `search`, `members`, `circulation`,
+# `fines`, `notifications`, `keycloak`) with Cloud SQL users (or run the same
+# init SQL once), grant the proxy service account `roles/cloudsql.client`,
+# bind Workload Identity, and replace PROJECT_ID:REGION:INSTANCE and the
+# PROJECT_ID placeholder annotation. See docs/portability.md.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: portability-cloudsql-swap
+  namespace: dev
+  labels:
+    app.kubernetes.io/part-of: micro-demo
+    micro-demo/swap: cloudsql
+  annotations:
+    micro-demo/replaces: "platform/postgres.yaml (StatefulSet + ConfigMap postgres-init)"
+data:
+  swap: cloudsql
+  proxyImage: "gcr.io/cloud-sql-connectors/cloud-sql-proxy:2.14.1"
+  serviceAccount: "cloud-sql-proxy"
+  instanceConnectionName: "PROJECT_ID:REGION:INSTANCE"
+  databases: "catalog,search,members,circulation,fines,notifications,keycloak"

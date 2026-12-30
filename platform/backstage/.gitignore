@@ -1,0 +1,5 @@
+# Generated Backstage app (created by scripts/backstage-install.sh)
+app/
+# Detached run logs/pid (scripts/backstage-up.sh --detach)
+.run/
+__pycache__/

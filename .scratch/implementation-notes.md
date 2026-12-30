@@ -3,12 +3,11 @@
 Repo: `E:/northern-radar/micro-demo`. Tickets: `.scratch/library-microservices-demo/issues/NN-*.md`; spec: `.scratch/library-microservices-demo/spec.md`.
 
 ## Environment
-- Host is Windows 11 with Git Bash. Run make targets from Git Bash after:
-  `WINPATH=$(powershell -NoProfile -Command "[Environment]::GetEnvironmentVariable('Path','User') + ';' + [Environment]::GetEnvironmentVariable('Path','Machine')" | tr -d '\r'); export PATH="/usr/bin:/mingw64/bin:$(cygpath -p "$WINPATH")"; export JAVA_HOME="C:/Program Files/Eclipse Adoptium/jdk-25.0.5.10002-hotspot"`
-- Local platform runs in WSL Ubuntu with Podman (rootless) + kind cluster `micro-demo`; kubectl at `~/.local/bin/kubectl` in WSL; Kong on host `http://localhost:8000`.
-- Make targets: `make build` (host: Maven jar + pnpm SPA), `make deploy` (images + manifests + Kong), `make test-catalog` (WSL Maven tests via Podman socket, JaCoCo >= 80% gate), `make test-e2e` (Playwright against localhost:8000), `make smoke`, `make test-platform`, `make test-doctor`.
+- Host is Windows 11 with Git Bash. Run make targets from Git Bash (the Windows toolchain is already on PATH).
+- Local platform runs on the Windows host with local Podman (`podman-machine-default` WSL2 machine) + kind cluster `micro-demo` (`KIND_EXPERIMENTAL_PROVIDER=podman`); tools (`podman`, `kind`, `kubectl`, `istioctl`, JDK 25, Maven, pnpm) are on the Windows PATH; Kong on host `http://localhost:8000`. Do not use the WSL Ubuntu distro for platform bring-up or deploys.
+- Make targets: `make build` (host: Maven jar + pnpm SPA), `make deploy` (images + manifests + Kong, via `scripts/deploy.sh`), `make test-catalog` (host Maven tests via local Podman API, JaCoCo >= 80% gate), `make test-e2e` (Playwright against localhost:8000), `make smoke`, `make test-platform`, `make test-doctor`.
 - Dev secrets are generated on first deploy into Kubernetes Secrets; never commit plaintext credentials except clearly-labelled dev-only demo user passwords in realm-as-code.
-- Testcontainers tests run inside WSL via `make test-catalog` (Podman socket configured by the script).
+- Testcontainers tests run on the Windows host via `make test-*` (the test scripts connect Testcontainers to the local Podman machine).
 - Services: Spring Boot 4.2.1 / Java 25 / Maven module under `services/` (parent `services/pom.xml`, currently module `catalog`). Note Boot 4 uses Jackson 3 (`tools.jackson.databind.*`) and Testcontainers 2.0 (`org.testcontainers.postgresql.PostgreSQLContainer`, non-generic).
 - Frontend: React 19 + Vite + TS + TanStack Query + oidc-client-ts; built on host with pnpm.
 - CI: `.github/workflows/ci.yml` — do not edit unless the ticket says so.

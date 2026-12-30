@@ -1,0 +1,11 @@
+# Alerting layer (ticket 27): Alertmanager with a Mailpit email sink and the
+# Prometheus alert rules ConfigMap (mounted by the Prometheus Deployment from
+# the observability base as an optional ConfigMap). Apply with
+# scripts/alerts-up.sh after scripts/observability-up.sh; the script also
+# restarts Prometheus so the rules are loaded.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: observability
+resources:
+  - alertmanager.yaml
+  - prometheus-rules.yaml

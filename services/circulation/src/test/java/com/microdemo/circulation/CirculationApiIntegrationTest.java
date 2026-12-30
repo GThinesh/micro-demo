@@ -1,5 +1,8 @@
 package com.microdemo.circulation;
 
+import com.microdemo.circulation.audit.AuditAnchor;
+import com.microdemo.circulation.audit.AuditAnchorService;
+import com.microdemo.circulation.audit.AuditRecord;
 import com.microdemo.circulation.events.CirculationEventSchema;
 import com.microdemo.circulation.events.EventBackendException;
 import com.microdemo.circulation.events.SchemaRegistryClient;
@@ -7,24 +10,37 @@ import com.microdemo.circulation.tools.CirculationEventVerifier;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 import org.apache.avro.Schema;
+import org.apache.avro.generic.GenericData;
+import org.apache.avro.generic.GenericDatumWriter;
 import org.apache.avro.generic.GenericRecord;
+import org.apache.avro.io.BinaryEncoder;
+import org.apache.avro.io.EncoderFactory;
 import org.apache.kafka.clients.consumer.ConsumerConfig;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.apache.kafka.clients.consumer.ConsumerRecords;
 import org.apache.kafka.clients.consumer.KafkaConsumer;
+import org.apache.kafka.clients.producer.KafkaProducer;
+import org.apache.kafka.clients.producer.ProducerConfig;
+import org.apache.kafka.clients.producer.ProducerRecord;
 import org.apache.kafka.common.TopicPartition;
 import org.apache.kafka.common.serialization.ByteArrayDeserializer;
+import org.apache.kafka.common.serialization.ByteArraySerializer;
 import org.apache.kafka.common.serialization.StringDeserializer;
+import org.apache.kafka.common.serialization.StringSerializer;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.core.io.ClassPathResource;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.testcontainers.containers.GenericContainer;
+import org.testcontainers.containers.wait.strategy.Wait;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
@@ -35,6 +51,7 @@ import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.node.ArrayNode;
 import tools.jackson.databind.node.ObjectNode;
 
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
@@ -45,6 +62,7 @@ import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
@@ -70,6 +88,12 @@ class CirculationApiIntegrationTest {
     private static final UUID DELINQUENT_ID = UUID.fromString("eeeeeeee-4444-4444-4444-444444444444");
     private static final UUID FINE_MEMBER_ID = UUID.fromString("ffffffff-5555-5555-5555-555555555555");
     private static final UUID LIMIT_MEMBER_ID = UUID.fromString("abababab-6666-6666-6666-666666666666");
+    private static final UUID HOLD_MEMBER1_ID = UUID.fromString("12121212-aaaa-4aaa-8aaa-121212121212");
+    private static final UUID HOLD_MEMBER2_ID = UUID.fromString("23232323-bbbb-4bbb-8bbb-232323232323");
+    private static final String HOLD_MEMBER1 = "hold_member1";
+    private static final String HOLD_MEMBER2 = "hold_member2";
+    private static final String MINIO_USER = "minio-test";
+    private static final String MINIO_PASSWORD = "minio-test-secret";
 
     private static final Map<String, StubMember> MEMBERS = Map.of(
             "member1", new StubMember(MEMBER1_ID, "member1", "ACTIVE"),
@@ -77,7 +101,9 @@ class CirculationApiIntegrationTest {
             "member_suspended", new StubMember(SUSPENDED_ID, "member_suspended", "SUSPENDED"),
             "member_delinquent", new StubMember(DELINQUENT_ID, "member_delinquent", "DELINQUENT"),
             "member_fine", new StubMember(FINE_MEMBER_ID, "member_fine", "ACTIVE"),
-            "member_limit", new StubMember(LIMIT_MEMBER_ID, "member_limit", "ACTIVE"));
+            "member_limit", new StubMember(LIMIT_MEMBER_ID, "member_limit", "ACTIVE"),
+            HOLD_MEMBER1, new StubMember(HOLD_MEMBER1_ID, HOLD_MEMBER1, "ACTIVE"),
+            HOLD_MEMBER2, new StubMember(HOLD_MEMBER2_ID, HOLD_MEMBER2, "ACTIVE"));
 
     private static final Map<String, Long> FINES_OUTSTANDING = new java.util.concurrent.ConcurrentHashMap<>();
     private static final AtomicBoolean FINES_UNAVAILABLE = new AtomicBoolean();
@@ -97,11 +123,38 @@ class CirculationApiIntegrationTest {
             DockerImageName.parse("docker.io/redpandadata/redpanda:v25.3.18")
                     .asCompatibleSubstituteFor("docker.redpanda.com/redpandadata/redpanda"));
 
+    @Container
+    static final GenericContainer<?> REDIS = new GenericContainer<>(
+            DockerImageName.parse("docker.io/library/redis:7.4-alpine"))
+            .withExposedPorts(6379)
+            .waitingFor(Wait.forLogMessage(".*Ready to accept connections.*", 1));
+
+    @Container
+    static final GenericContainer<?> MINIO = new GenericContainer<>(
+            DockerImageName.parse("docker.io/bitnamilegacy/minio:2025.4.22"))
+            .withExposedPorts(9000)
+            .withEnv("MINIO_ROOT_USER", MINIO_USER)
+            .withEnv("MINIO_ROOT_PASSWORD", MINIO_PASSWORD)
+            .withEnv("MINIO_DEFAULT_BUCKETS", "audit-anchors")
+            .waitingFor(Wait.forHttp("/minio/health/live").forPort(9000)
+                    .withStartupTimeout(Duration.ofSeconds(120)));
+
     @DynamicPropertySource
     static void properties(DynamicPropertyRegistry registry) {
         registry.add("spring.datasource.url", POSTGRES::getJdbcUrl);
         registry.add("spring.datasource.username", POSTGRES::getUsername);
         registry.add("spring.datasource.password", POSTGRES::getPassword);
+        registry.add("spring.data.redis.host", REDIS::getHost);
+        registry.add("spring.data.redis.port", () -> REDIS.getMappedPort(6379));
+        registry.add("circulation.holds.lock-wait-ms", () -> "300");
+        registry.add("circulation.holds.expiry-poll-interval-ms", () -> "3600000");
+        registry.add("circulation.audit.poll-interval-ms", () -> "100");
+        registry.add("circulation.audit.anchor.interval-ms", () -> "3600000");
+        registry.add("circulation.audit.anchor.endpoint",
+                () -> "http://" + MINIO.getHost() + ":" + MINIO.getMappedPort(9000));
+        registry.add("circulation.audit.anchor.access-key", () -> MINIO_USER);
+        registry.add("circulation.audit.anchor.secret-key", () -> MINIO_PASSWORD);
+        registry.add("circulation.audit.anchor.bucket", () -> "audit-anchors");
         registry.add("spring.security.oauth2.resourceserver.jwt.jwk-set-uri", CirculationTestTokens::jwksUri);
         registry.add("circulation.members.base-url",
                 () -> "http://127.0.0.1:" + STUB_HTTP.getAddress().getPort() + "/api/members");
@@ -123,6 +176,12 @@ class CirculationApiIntegrationTest {
 
     @Autowired
     CirculationEventSchema eventSchema;
+
+    @Autowired
+    StringRedisTemplate redis;
+
+    @Autowired
+    AuditAnchorService auditAnchorService;
 
     @Value("${circulation.events.schema-registry-url}")
     String schemaRegistryUrl;
@@ -168,9 +227,25 @@ class CirculationApiIntegrationTest {
             }
             if (path.startsWith("/api/catalog/books/")) {
                 String bookId = path.substring("/api/catalog/books/".length());
+                UUID id;
+                try {
+                    id = UUID.fromString(bookId);
+                } catch (IllegalArgumentException error) {
+                    respond(exchange, 404, "{\"detail\":\"book not found\"}");
+                    return;
+                }
+                if (!CATALOG.hasBook(id)) {
+                    respond(exchange, 404, "{\"detail\":\"book not found\"}");
+                    return;
+                }
                 String title = "Stub Book " + bookId.substring(0, Math.min(8, bookId.length()));
-                respond(exchange, 200, JSON.writeValueAsString(Map.of(
-                        "id", bookId, "title", title, "author", "Stub Author")));
+                Map<String, Object> body = new LinkedHashMap<>();
+                body.put("id", bookId);
+                body.put("title", title);
+                body.put("author", "Stub Author");
+                body.put("totalCopies", CATALOG.copyIds(id).size());
+                body.put("availableCopies", CATALOG.availableCount(id));
+                respond(exchange, 200, JSON.writeValueAsString(body));
                 return;
             }
             respond(exchange, 404, "{\"detail\":\"not found\"}");
@@ -795,6 +870,534 @@ class CirculationApiIntegrationTest {
     }
 
     @Test
+    void placeHoldAppendsToFifoQueueAndRejectsIneligibleRequests() throws Exception {
+        resetHoldState();
+        String hold1Token = CirculationTestTokens.memberToken(HOLD_MEMBER1);
+        String hold2Token = CirculationTestTokens.memberToken(HOLD_MEMBER2);
+        String librarianToken = CirculationTestTokens.librarianToken();
+
+        UUID fullBook = newBook(1);
+        JsonNode borrowed = parse(send("POST", "/loans", borrowJson(fullBook), hold1Token));
+        assertThat(CATALOG.availableCount(fullBook)).isZero();
+
+        HttpResponse<String> first = send("POST", "/holds", borrowJson(fullBook), hold2Token);
+        assertThat(first.statusCode()).as("body=%s", first.body()).isEqualTo(201);
+        JsonNode firstHold = parse(first);
+        assertThat(firstHold.path("status").asText()).isEqualTo("WAITING");
+        assertThat(firstHold.path("position").asInt()).isEqualTo(1);
+        assertThat(firstHold.path("memberId").asText()).isEqualTo(HOLD_MEMBER2_ID.toString());
+        assertThat(firstHold.path("bookId").asText()).isEqualTo(fullBook.toString());
+        assertThat(firstHold.path("bookTitle").asText()).isEqualTo(expectedTitle(fullBook));
+        assertThat(firstHold.path("memberUsername").asText()).isEqualTo(HOLD_MEMBER2);
+        String firstHoldId = firstHold.path("id").asText();
+
+        HttpResponse<String> second = send("POST", "/holds", borrowJson(fullBook), hold1Token);
+        assertThat(second.statusCode()).as("body=%s", second.body()).isEqualTo(201);
+        JsonNode secondHold = parse(second);
+        assertThat(secondHold.path("position").asInt()).isEqualTo(2);
+        String secondHoldId = secondHold.path("id").asText();
+
+        HttpResponse<String> duplicate = send("POST", "/holds", borrowJson(fullBook), hold1Token);
+        assertThat(duplicate.statusCode()).isEqualTo(409);
+        assertThat(parse(duplicate).path("detail").asText()).contains("already have an active hold");
+
+        JsonNode mine = parse(send("GET", "/holds", null, hold2Token));
+        assertThat(mine).hasSize(1);
+        assertThat(mine.get(0).path("id").asText()).isEqualTo(firstHoldId);
+        assertThat(mine.get(0).path("position").asInt()).isEqualTo(1);
+        JsonNode all = parse(send("GET", "/holds", null, librarianToken));
+        assertThat(all.size()).isGreaterThanOrEqualTo(2);
+
+        assertThat(send("GET", "/holds/" + firstHoldId, null, hold1Token).statusCode()).isEqualTo(403);
+        assertThat(send("GET", "/holds/" + firstHoldId, null, librarianToken).statusCode()).isEqualTo(200);
+        assertThat(send("GET", "/holds/" + UUID.randomUUID(), null, hold1Token).statusCode()).isEqualTo(404);
+
+        assertThat(send("POST", "/holds", borrowJson(fullBook), null).statusCode()).isEqualTo(401);
+        assertThat(send("POST", "/holds", borrowJson(fullBook),
+                CirculationTestTokens.tokenWithoutRealmAccess()).statusCode()).isEqualTo(403);
+        assertThat(send("POST", "/holds", "{}", hold2Token).statusCode()).isEqualTo(400);
+        assertThat(send("POST", "/holds", borrowJson(UUID.randomUUID()), hold2Token).statusCode())
+                .isEqualTo(404);
+        assertThat(send("POST", "/holds", borrowJson(newBook(1)), hold2Token).statusCode()).isEqualTo(409);
+
+        UUID fullBookTwo = newBook(1);
+        send("POST", "/loans", borrowJson(fullBookTwo), hold1Token);
+        HttpResponse<String> suspended = send("POST", "/holds", borrowJson(fullBookTwo),
+                CirculationTestTokens.memberToken("member_suspended"));
+        assertThat(suspended.statusCode()).isEqualTo(409);
+        assertThat(parse(suspended).path("detail").asText()).contains("SUSPENDED");
+        assertThat(send("POST", "/holds", borrowJson(fullBookTwo),
+                CirculationTestTokens.memberToken("ghost")).statusCode()).isEqualTo(404);
+
+        Map<String, Object> row = jdbc.sql("""
+                SELECT status, queue_seq, member_id, book_id FROM holds WHERE id = :id
+                """).param("id", UUID.fromString(secondHoldId)).query().singleRow();
+        assertThat(row.get("status")).isEqualTo("WAITING");
+        assertThat(row.get("member_id")).isEqualTo(HOLD_MEMBER1_ID);
+        assertThat(((Number) row.get("queue_seq")).longValue())
+                .isGreaterThan(jdbc.sql("SELECT queue_seq FROM holds WHERE id = :id")
+                        .param("id", UUID.fromString(firstHoldId)).query(Long.class).single());
+    }
+
+    @Test
+    void holdPlacementLockContentionFailsCleanlyAndSucceedsAfterRelease() throws Exception {
+        resetHoldState();
+        String hold1Token = CirculationTestTokens.memberToken(HOLD_MEMBER1);
+        String hold2Token = CirculationTestTokens.memberToken(HOLD_MEMBER2);
+        UUID fullBook = newBook(1);
+        send("POST", "/loans", borrowJson(fullBook), hold1Token);
+
+        String lockKey = "circulation:holds:lock:" + fullBook;
+        redis.opsForValue().set(lockKey, "someone-else", Duration.ofSeconds(10));
+        try {
+            HttpResponse<String> blocked = send("POST", "/holds", borrowJson(fullBook), hold2Token);
+            assertThat(blocked.statusCode()).as("body=%s", blocked.body()).isEqualTo(503);
+            assertThat(parse(blocked).path("detail").asText()).contains("Hold queue");
+            assertThat(jdbc.sql("SELECT count(*) FROM holds WHERE book_id = :bookId")
+                    .param("bookId", fullBook).query(Long.class).single()).isZero();
+        } finally {
+            redis.delete(lockKey);
+        }
+
+        HttpResponse<String> retry = send("POST", "/holds", borrowJson(fullBook), hold2Token);
+        assertThat(retry.statusCode()).as("body=%s", retry.body()).isEqualTo(201);
+        assertThat(parse(retry).path("position").asInt()).isEqualTo(1);
+        assertThat(redis.hasKey(lockKey)).isFalse();
+    }
+
+    @Test
+    void concurrentHoldPlacementIsSerializedAndPreservesFifoPositions() throws Exception {
+        resetHoldState();
+        String hold1Token = CirculationTestTokens.memberToken(HOLD_MEMBER1);
+        String hold2Token = CirculationTestTokens.memberToken(HOLD_MEMBER2);
+        UUID fullBook = newBook(1);
+        send("POST", "/loans", borrowJson(fullBook), hold1Token);
+        java.util.concurrent.CyclicBarrier barrier = new java.util.concurrent.CyclicBarrier(2);
+        List<java.util.concurrent.CompletableFuture<HttpResponse<String>>> calls = List.of(
+                java.util.concurrent.CompletableFuture.supplyAsync(() -> {
+                    try {
+                        barrier.await();
+                        return send("POST", "/holds", borrowJson(fullBook), hold1Token);
+                    } catch (Exception error) {
+                        throw new RuntimeException(error);
+                    }
+                }),
+                java.util.concurrent.CompletableFuture.supplyAsync(() -> {
+                    try {
+                        barrier.await();
+                        return send("POST", "/holds", borrowJson(fullBook), hold2Token);
+                    } catch (Exception error) {
+                        throw new RuntimeException(error);
+                    }
+                }));
+        List<Integer> positions = new ArrayList<>();
+        for (var call : calls) {
+            HttpResponse<String> response = call.get();
+            assertThat(response.statusCode()).as("body=%s", response.body()).isEqualTo(201);
+            positions.add(parse(response).path("position").asInt());
+        }
+        assertThat(positions).containsExactlyInAnyOrder(1, 2);
+        List<Map<String, Object>> rows = jdbc.sql("""
+                SELECT member_username, queue_seq FROM holds WHERE book_id = :bookId ORDER BY queue_seq
+                """).param("bookId", fullBook).query().listOfRows();
+        assertThat(rows).hasSize(2);
+        assertThat(rows.get(0).get("member_username")).isIn(HOLD_MEMBER1, HOLD_MEMBER2);
+        assertThat(((Number) rows.get(1).get("queue_seq")).longValue())
+                .isGreaterThan(((Number) rows.get(0).get("queue_seq")).longValue());
+    }
+
+    @Test
+    void returnPromotesNextHoldReservesCopyEmitsEventAndCollectConvertsToLoan() throws Exception {
+        resetHoldState();
+        String hold1Token = CirculationTestTokens.memberToken(HOLD_MEMBER1);
+        String hold2Token = CirculationTestTokens.memberToken(HOLD_MEMBER2);
+        UUID bookId = newBook(1);
+        JsonNode borrowed = parse(send("POST", "/loans", borrowJson(bookId), hold1Token));
+        String loanId = borrowed.path("id").asText();
+        String returnedCopyId = borrowed.path("copyId").asText();
+
+        JsonNode member2Hold = parse(send("POST", "/holds", borrowJson(bookId), hold2Token));
+        String member2HoldId = member2Hold.path("id").asText();
+        JsonNode member1Hold = parse(send("POST", "/holds", borrowJson(bookId), hold1Token));
+        String member1HoldId = member1Hold.path("id").asText();
+
+        int reserveBefore = CATALOG.reserveCalls();
+        HttpResponse<String> returned = send("POST", "/loans/" + loanId + "/return", null, hold1Token);
+        assertThat(returned.statusCode()).as("body=%s", returned.body()).isEqualTo(200);
+        assertThat(CATALOG.availableCount(bookId)).isZero();
+        assertThat(CATALOG.reserveCalls()).isEqualTo(reserveBefore + 1);
+        assertThat(CATALOG.isCopyAvailable(bookId, UUID.fromString(returnedCopyId))).isFalse();
+
+        Instant returnedAt = Instant.parse(parse(returned).path("returnedAt").asText());
+        JsonNode ready = parse(send("GET", "/holds/" + member2HoldId, null, hold2Token));
+        assertThat(ready.path("status").asText()).isEqualTo("READY");
+        assertThat(ready.path("position").isNull()).isTrue();
+        assertThat(ready.path("copyId").asText()).isEqualTo(returnedCopyId);
+        Instant readyAt = Instant.parse(ready.path("readyAt").asText());
+        Instant expiresAt = Instant.parse(ready.path("expiresAt").asText());
+        assertThat(readyAt).isAfterOrEqualTo(returnedAt);
+        assertThat(readyAt).isBefore(returnedAt.plusSeconds(2));
+        assertThat(expiresAt).isEqualTo(readyAt.plus(3, ChronoUnit.DAYS));
+        GenericRecord readyEvent = awaitHoldEvent(member2HoldId, "hold.ready", Duration.ofSeconds(20));
+        assertThat(text(payload(readyEvent), "holdId")).isEqualTo(member2HoldId);
+        assertThat(text(payload(readyEvent), "expiresAt")).isEqualTo(expiresAt.toString());
+        assertThat(text(payload(readyEvent), "memberId")).isEqualTo(HOLD_MEMBER2_ID.toString());
+
+        JsonNode waiting = parse(send("GET", "/holds/" + member1HoldId, null, hold1Token));
+        assertThat(waiting.path("status").asText()).isEqualTo("WAITING");
+        assertThat(waiting.path("position").asInt()).isEqualTo(1);
+
+        assertThat(send("POST", "/holds/" + member1HoldId + "/collect", null, hold1Token).statusCode())
+                .isEqualTo(409);
+        assertThat(send("POST", "/holds/" + member2HoldId + "/collect", null, hold1Token).statusCode())
+                .isEqualTo(403);
+        assertThat(send("POST", "/holds/" + member2HoldId + "/collect", null, null).statusCode())
+                .isEqualTo(401);
+
+        HttpResponse<String> collected = send("POST", "/holds/" + member2HoldId + "/collect", null, hold2Token);
+        assertThat(collected.statusCode()).as("body=%s", collected.body()).isEqualTo(201);
+        JsonNode loan = parse(collected);
+        assertThat(loan.path("status").asText()).isEqualTo("ACTIVE");
+        assertThat(loan.path("copyId").asText()).isEqualTo(returnedCopyId);
+        assertThat(loan.path("memberId").asText()).isEqualTo(HOLD_MEMBER2_ID.toString());
+        assertThat(loan.path("sagaState").asText()).isEqualTo("COMPLETED");
+        String newLoanId = loan.path("id").asText();
+        JsonNode saga = parse(send("GET", "/sagas/" + loan.path("sagaId").asText(), null, hold2Token));
+        List<String> toStates = new ArrayList<>();
+        saga.path("transitions").forEach(transition -> toStates.add(transition.path("toState").asText()));
+        assertThat(toStates).containsExactly(
+                "STARTED", "MEMBER_VERIFIED", "COPIES_RESERVED", "LOAN_CREATED", "COMPLETED");
+        assertThat(awaitEvent(newLoanId, "loan.borrowed", Duration.ofSeconds(20))).isNotNull();
+        assertThat(CATALOG.availableCount(bookId)).isZero();
+
+        JsonNode fulfilled = parse(send("GET", "/holds/" + member2HoldId, null, hold2Token));
+        assertThat(fulfilled.path("status").asText()).isEqualTo("FULFILLED");
+        assertThat(fulfilled.path("collectedAt").isNull()).isFalse();
+        assertThat(send("POST", "/holds/" + member2HoldId + "/collect", null, hold2Token).statusCode())
+                .isEqualTo(409);
+    }
+
+    @Test
+    void expiredHoldReleasesCopyPassesToNextHoldAndEmitsEvents() throws Exception {
+        resetHoldState();
+        String hold1Token = CirculationTestTokens.memberToken(HOLD_MEMBER1);
+        String hold2Token = CirculationTestTokens.memberToken(HOLD_MEMBER2);
+        String librarianToken = CirculationTestTokens.librarianToken();
+        UUID bookId = newBook(1);
+        JsonNode borrowed = parse(send("POST", "/loans", borrowJson(bookId), hold1Token));
+        String hold1 = parse(send("POST", "/holds", borrowJson(bookId), hold1Token)).path("id").asText();
+        String hold2 = parse(send("POST", "/holds", borrowJson(bookId), hold2Token)).path("id").asText();
+
+        assertThat(send("POST", "/loans/" + borrowed.path("id").asText() + "/return", null, hold1Token)
+                .statusCode()).isEqualTo(200);
+        JsonNode firstReady = parse(send("GET", "/holds/" + hold1, null, hold1Token));
+        assertThat(firstReady.path("status").asText()).isEqualTo("READY");
+        assertThat(parse(send("GET", "/holds/" + hold2, null, hold2Token)).path("position").asInt())
+                .isEqualTo(1);
+        GenericRecord firstReadyEvent = awaitHoldEvent(hold1, "hold.ready", Duration.ofSeconds(20));
+        assertThat(text(payload(firstReadyEvent), "memberId")).isEqualTo(HOLD_MEMBER1_ID.toString());
+
+        Instant firstExpiry = Instant.parse(firstReady.path("expiresAt").asText());
+        assertThat(send("POST", "/holds/expiry/run?asOf=" + firstExpiry, null, hold1Token)
+                .statusCode()).isEqualTo(403);
+        assertThat(send("POST", "/holds/expiry/run?asOf=not-a-date", null, librarianToken)
+                .statusCode()).isEqualTo(400);
+
+        HttpResponse<String> run = send("POST", "/holds/expiry/run?asOf=" + firstExpiry, null, librarianToken);
+        assertThat(run.statusCode()).as("body=%s", run.body()).isEqualTo(200);
+        JsonNode runBody = parse(run);
+        assertThat(runBody.path("holdsExpired").asInt()).isEqualTo(1);
+        assertThat(runBody.path("holdsReady").asInt()).isEqualTo(1);
+
+        JsonNode expired = parse(send("GET", "/holds/" + hold1, null, hold1Token));
+        assertThat(expired.path("status").asText()).isEqualTo("EXPIRED");
+        JsonNode secondReady = parse(send("GET", "/holds/" + hold2, null, hold2Token));
+        assertThat(secondReady.path("status").asText()).isEqualTo("READY");
+        assertThat(secondReady.path("copyId").isNull()).isFalse();
+        assertThat(Instant.parse(secondReady.path("readyAt").asText())).isEqualTo(firstExpiry);
+        assertThat(Instant.parse(secondReady.path("expiresAt").asText()))
+                .isEqualTo(firstExpiry.plus(3, ChronoUnit.DAYS));
+        assertThat(CATALOG.availableCount(bookId)).isZero();
+        GenericRecord expiredEvent = awaitHoldEvent(hold1, "hold.expired", Duration.ofSeconds(20));
+        assertThat(text(payload(expiredEvent), "status")).isEqualTo("EXPIRED");
+        GenericRecord secondReadyEvent = awaitHoldEvent(hold2, "hold.ready", Duration.ofSeconds(20));
+        assertThat(text(payload(secondReadyEvent), "memberId")).isEqualTo(HOLD_MEMBER2_ID.toString());
+
+        Instant secondExpiry = Instant.parse(secondReady.path("expiresAt").asText());
+        HttpResponse<String> secondRun = send("POST", "/holds/expiry/run?asOf=" + secondExpiry, null,
+                librarianToken);
+        assertThat(secondRun.statusCode()).isEqualTo(200);
+        assertThat(parse(secondRun).path("holdsExpired").asInt()).isEqualTo(1);
+        assertThat(parse(secondRun).path("holdsReady").asInt()).isZero();
+        assertThat(CATALOG.availableCount(bookId)).isEqualTo(1);
+        assertThat(parse(send("GET", "/holds/" + hold2, null, hold2Token)).path("status").asText())
+                .isEqualTo("EXPIRED");
+        GenericRecord secondExpiredEvent = awaitHoldEvent(hold2, "hold.expired", Duration.ofSeconds(20));
+        assertThat(text(payload(secondExpiredEvent), "holdId")).isEqualTo(hold2);
+    }
+
+    @Test
+    void holdCollectRunsBorrowChecksAndKeepsReadyHoldOnFailure() throws Exception {
+        resetHoldState();
+        String hold1Token = CirculationTestTokens.memberToken(HOLD_MEMBER1);
+        String hold2Token = CirculationTestTokens.memberToken(HOLD_MEMBER2);
+        UUID bookId = newBook(1);
+        JsonNode borrowed = parse(send("POST", "/loans", borrowJson(bookId), hold1Token));
+        String holdId = parse(send("POST", "/holds", borrowJson(bookId), hold2Token)).path("id").asText();
+        send("POST", "/loans/" + borrowed.path("id").asText() + "/return", null, hold1Token);
+
+        FINES_OUTSTANDING.put(HOLD_MEMBER2, 10L);
+        try {
+            HttpResponse<String> blocked = send("POST", "/holds/" + holdId + "/collect", null, hold2Token);
+            assertThat(blocked.statusCode()).as("body=%s", blocked.body()).isEqualTo(409);
+            assertThat(parse(blocked).path("detail").asText()).contains("unpaid fines");
+        } finally {
+            FINES_OUTSTANDING.remove(HOLD_MEMBER2);
+        }
+        assertThat(parse(send("GET", "/holds/" + holdId, null, hold2Token)).path("status").asText())
+                .isEqualTo("READY");
+        assertThat(CATALOG.availableCount(bookId)).isZero();
+
+        FINES_UNAVAILABLE.set(true);
+        try {
+            assertThat(send("POST", "/holds/" + holdId + "/collect", null, hold2Token).statusCode())
+                    .isEqualTo(503);
+        } finally {
+            FINES_UNAVAILABLE.set(false);
+        }
+
+        jdbc.sql("UPDATE holds SET expires_at = :past WHERE id = :id")
+                .param("past", OffsetDateTime.now().minusDays(1))
+                .param("id", UUID.fromString(holdId))
+                .update();
+        HttpResponse<String> expiredCollect = send("POST", "/holds/" + holdId + "/collect", null, hold2Token);
+        assertThat(expiredCollect.statusCode()).isEqualTo(409);
+        assertThat(parse(expiredCollect).path("detail").asText()).contains("expired");
+        assertThat(jdbc.sql("SELECT count(*) FROM loans WHERE book_id = :bookId")
+                .param("bookId", bookId).query(Long.class).single()).isEqualTo(1);
+    }
+
+    private void resetHoldState() throws Exception {
+        jdbc.sql("DELETE FROM holds").update();
+        for (String username : List.of(HOLD_MEMBER1, HOLD_MEMBER2)) {
+            String token = CirculationTestTokens.memberToken(username);
+            List<UUID> active = jdbc.sql("""
+                    SELECT id FROM loans WHERE member_username = :username AND status = 'ACTIVE'
+                    """).param("username", username).query(UUID.class).list();
+            for (UUID loanId : active) {
+                send("POST", "/loans/" + loanId + "/return", null, token);
+            }
+        }
+    }
+
+    @Test
+    void commandsWithSameIdempotencyKeyReplayWithoutRepeatingSideEffects() throws Exception {
+        resetHoldState();
+        String hold1Token = CirculationTestTokens.memberToken(HOLD_MEMBER1);
+        String hold2Token = CirculationTestTokens.memberToken(HOLD_MEMBER2);
+        UUID bookId = newBook(2);
+        int reserveBefore = CATALOG.reserveCalls();
+        Map<String, String> headers = Map.of("Idempotency-Key", "borrow-key-" + bookId);
+
+        HttpResponse<String> first = send("POST", "/loans", borrowJson(bookId), hold1Token, headers);
+        assertThat(first.statusCode()).as("body=%s", first.body()).isEqualTo(201);
+        JsonNode firstLoan = parse(first);
+        assertThat(CATALOG.reserveCalls()).isEqualTo(reserveBefore + 1);
+        assertThat(loanCount(bookId)).isEqualTo(1);
+
+        HttpResponse<String> replay = send("POST", "/loans", borrowJson(bookId), hold1Token, headers);
+        assertThat(replay.statusCode()).as("body=%s", replay.body()).isEqualTo(201);
+        JsonNode replayedLoan = parse(replay);
+        assertThat(replayedLoan.path("id").asText()).isEqualTo(firstLoan.path("id").asText());
+        assertThat(replayedLoan.path("copyId").asText()).isEqualTo(firstLoan.path("copyId").asText());
+        assertThat(CATALOG.reserveCalls()).isEqualTo(reserveBefore + 1);
+        assertThat(loanCount(bookId)).isEqualTo(1);
+        assertThat(jdbc.sql("SELECT count(*) FROM outbox WHERE event_type = 'loan.borrowed' AND aggregate_id = :id")
+                .param("id", UUID.fromString(firstLoan.path("id").asText()))
+                .query(Long.class).single()).isEqualTo(1);
+
+        assertThat(send("POST", "/loans", borrowJson(bookId), hold1Token,
+                Map.of("Idempotency-Key", " ")).statusCode()).isEqualTo(400);
+        assertThat(send("POST", "/loans", borrowJson(bookId), hold1Token,
+                Map.of("Idempotency-Key", "k".repeat(129))).statusCode()).isEqualTo(400);
+
+        HttpResponse<String> otherKey = send("POST", "/loans", borrowJson(bookId), hold1Token,
+                Map.of("Idempotency-Key", "borrow-other-" + bookId));
+        assertThat(otherKey.statusCode()).as("body=%s", otherKey.body()).isEqualTo(201);
+        assertThat(parse(otherKey).path("id").asText())
+                .isNotEqualTo(firstLoan.path("id").asText());
+        assertThat(CATALOG.reserveCalls()).isEqualTo(reserveBefore + 2);
+        assertThat(loanCount(bookId)).isEqualTo(2);
+
+        UUID holdBook = newBook(1);
+        assertThat(send("POST", "/loans", borrowJson(holdBook), hold1Token).statusCode()).isEqualTo(201);
+        Map<String, String> holdHeaders = Map.of("Idempotency-Key", "hold-key-" + holdBook);
+        HttpResponse<String> placed = send("POST", "/holds", borrowJson(holdBook), hold2Token, holdHeaders);
+        assertThat(placed.statusCode()).as("body=%s", placed.body()).isEqualTo(201);
+        HttpResponse<String> placedReplay = send("POST", "/holds", borrowJson(holdBook), hold2Token, holdHeaders);
+        assertThat(placedReplay.statusCode()).as("body=%s", placedReplay.body()).isEqualTo(201);
+        assertThat(parse(placedReplay).path("id").asText())
+                .isEqualTo(parse(placed).path("id").asText());
+        assertThat(parse(placedReplay).path("position").asInt()).isEqualTo(1);
+        assertThat(jdbc.sql("SELECT count(*) FROM holds WHERE book_id = :bookId")
+                .param("bookId", holdBook).query(Long.class).single()).isEqualTo(1);
+    }
+
+    @Test
+    void auditLogChainsEventsVerifiesAndDetectsTamperingAndWritesMinIOAnchor() throws Exception {
+        resetHoldState();
+        jdbc.sql("DELETE FROM audit_record").update();
+        String hold1Token = CirculationTestTokens.memberToken(HOLD_MEMBER1);
+        String hold2Token = CirculationTestTokens.memberToken(HOLD_MEMBER2);
+        String librarianToken = CirculationTestTokens.librarianToken();
+
+        UUID bookId = newBook(1);
+        JsonNode borrowed = parse(send("POST", "/loans", borrowJson(bookId), hold1Token));
+        String loanId = borrowed.path("id").asText();
+        String holdId = parse(send("POST", "/holds", borrowJson(bookId), hold2Token))
+                .path("id").asText();
+        assertThat(send("POST", "/loans/" + loanId + "/return", null, hold1Token).statusCode())
+                .isEqualTo(200);
+        HttpResponse<String> collected = send("POST", "/holds/" + holdId + "/collect", null, hold2Token);
+        assertThat(collected.statusCode()).as("body=%s", collected.body()).isEqualTo(201);
+
+        UUID fineId = UUID.randomUUID();
+        String fineEventId = UUID.randomUUID().toString();
+        publishFinePaid(fineEventId, fineId, HOLD_MEMBER1_ID, HOLD_MEMBER1);
+        long deadline = System.currentTimeMillis() + 20_000;
+        long fineRows = 0;
+        while (System.currentTimeMillis() < deadline) {
+            fineRows = jdbc.sql("""
+                    SELECT count(*) FROM audit_record
+                    WHERE event_type = 'fine.paid' AND source_event_id = :sourceEventId
+                    """).param("sourceEventId", fineEventId).query(Long.class).single();
+            if (fineRows > 0) {
+                break;
+            }
+            Thread.sleep(150);
+        }
+        assertThat(fineRows).isEqualTo(1);
+        publishFinePaid(fineEventId, fineId, HOLD_MEMBER1_ID, HOLD_MEMBER1);
+        Thread.sleep(800);
+        assertThat(jdbc.sql("""
+                SELECT count(*) FROM audit_record
+                WHERE event_type = 'fine.paid' AND source_event_id = :sourceEventId
+                """).param("sourceEventId", fineEventId).query(Long.class).single()).isEqualTo(1);
+
+        List<Map<String, Object>> rows = jdbc.sql("""
+                SELECT id, seq, event_type, prev_hash, hash FROM audit_record ORDER BY seq
+                """).query().listOfRows();
+        List<String> eventTypes = new ArrayList<>();
+        for (Map<String, Object> row : rows) {
+            eventTypes.add(String.valueOf(row.get("event_type")));
+        }
+        assertThat(eventTypes).containsExactlyInAnyOrder(
+                "loan.borrowed", "hold.placed", "loan.returned", "hold.ready",
+                "loan.borrowed", "hold.fulfilled", "fine.paid");
+        assertThat(rows).hasSize(7);
+        for (int index = 0; index < rows.size(); index++) {
+            assertThat(((Number) rows.get(index).get("seq")).longValue()).isEqualTo(index + 1L);
+            String expectedPrev = index == 0
+                    ? com.microdemo.circulation.audit.AuditChain.GENESIS_HASH
+                    : String.valueOf(rows.get(index - 1).get("hash")).trim();
+            assertThat(String.valueOf(rows.get(index).get("prev_hash")).trim()).isEqualTo(expectedPrev);
+        }
+
+        assertThat(send("GET", "/audit", null, null).statusCode()).isEqualTo(401);
+        assertThat(send("GET", "/audit", null, hold1Token).statusCode()).isEqualTo(403);
+        HttpResponse<String> listResponse = send("GET", "/audit", null, librarianToken);
+        assertThat(listResponse.statusCode()).isEqualTo(200);
+        JsonNode auditList = parse(listResponse);
+        assertThat(auditList).hasSize(7);
+        assertThat(auditList.get(0).path("seq").asLong()).isEqualTo(7);
+        assertThat(auditList.get(0).path("hash").asText())
+                .isEqualTo(String.valueOf(rows.get(6).get("hash")).trim());
+
+        HttpResponse<String> verifyResponse = send("GET", "/audit/verify", null, librarianToken);
+        assertThat(verifyResponse.statusCode()).isEqualTo(200);
+        JsonNode verification = parse(verifyResponse);
+        assertThat(verification.path("valid").asBoolean()).isTrue();
+        assertThat(verification.path("recordsChecked").asLong()).isEqualTo(7);
+
+        assertThat(send("POST", "/audit/anchors", null, hold1Token).statusCode()).isEqualTo(403);
+        assertThat(send("POST", "/audit/anchors?asOf=not-a-date", null, librarianToken).statusCode())
+                .isEqualTo(400);
+        HttpResponse<String> anchorResponse = send("POST",
+                "/audit/anchors?asOf=2026-04-01T00:00:00Z", null, librarianToken);
+        assertThat(anchorResponse.statusCode()).as("body=%s", anchorResponse.body()).isEqualTo(200);
+        JsonNode anchorJson = parse(anchorResponse);
+        String latestHash = String.valueOf(rows.get(6).get("hash")).trim();
+        assertThat(anchorJson.path("chainHead").asText()).isEqualTo(latestHash);
+        assertThat(anchorJson.path("recordCount").asLong()).isEqualTo(7);
+        assertThat(anchorJson.path("bucket").asText()).isEqualTo("audit-anchors");
+        assertThat(anchorJson.path("key").asText()).isEqualTo("audit-anchors/2026-04-01.json");
+        AuditAnchor stored = auditAnchorService.readAnchor(LocalDate.of(2026, 4, 1)).orElseThrow();
+        assertThat(stored.chainHead()).isEqualTo(latestHash);
+        assertThat(stored.recordCount()).isEqualTo(7);
+
+        Map<String, Object> target = jdbc.sql("SELECT id, payload FROM audit_record WHERE seq = 3")
+                .query().singleRow();
+        UUID targetId = (UUID) target.get("id");
+        jdbc.sql("UPDATE audit_record SET payload = :payload WHERE id = :id")
+                .param("payload", String.valueOf(target.get("payload")) + "-TAMPERED")
+                .param("id", targetId)
+                .update();
+        HttpResponse<String> tamperedVerification = send("GET", "/audit/verify", null, librarianToken);
+        assertThat(tamperedVerification.statusCode()).isEqualTo(200);
+        JsonNode tampered = parse(tamperedVerification);
+        assertThat(tampered.path("valid").asBoolean()).isFalse();
+        assertThat(tampered.path("tamperedPosition").asLong()).isEqualTo(3);
+        assertThat(tampered.path("tamperedRecordId").asText()).isEqualTo(targetId.toString());
+        assertThat(tampered.path("expectedHash").asText()).isNotEqualTo(tampered.path("actualHash").asText());
+        assertThat(tampered.path("message").asText()).contains("Hash mismatch");
+    }
+
+    private void publishFinePaid(String eventId, UUID fineId, UUID memberId, String actor) throws Exception {
+        String schemaJson = new ClassPathResource("avro/fine-event.avsc")
+                .getContentAsString(StandardCharsets.UTF_8);
+        Schema schema = new Schema.Parser().parse(schemaJson);
+        GenericRecord payload = new GenericData.Record(schema.getField("payload").schema());
+        payload.put("eventType", "fine.paid");
+        payload.put("fineId", fineId.toString());
+        payload.put("memberId", memberId.toString());
+        payload.put("loanId", UUID.randomUUID().toString());
+        payload.put("bookId", UUID.randomUUID().toString());
+        payload.put("copyId", UUID.randomUUID().toString());
+        payload.put("amount", 15L);
+        payload.put("outstanding", 0L);
+        payload.put("currency", "INR");
+        payload.put("days", 3);
+        payload.put("status", "PAID");
+        GenericRecord record = new GenericData.Record(schema);
+        record.put("eventId", eventId);
+        record.put("occurredAt", Instant.now().toString());
+        record.put("actor", actor);
+        record.put("correlationId", "corr-" + eventId);
+        record.put("traceparent", "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01");
+        record.put("schemaVersion", 1);
+        record.put("payload", payload);
+        SchemaRegistryClient client = new SchemaRegistryClient(schemaRegistryUrl, json);
+        int schemaId = client.register("fines.events-value", schemaJson);
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        out.write(0);
+        out.write((schemaId >>> 24) & 0xFF);
+        out.write((schemaId >>> 16) & 0xFF);
+        out.write((schemaId >>> 8) & 0xFF);
+        out.write(schemaId & 0xFF);
+        BinaryEncoder encoder = EncoderFactory.get().binaryEncoder(out, null);
+        new GenericDatumWriter<GenericRecord>(record.getSchema()).write(record, encoder);
+        encoder.flush();
+        Map<String, Object> properties = new LinkedHashMap<>();
+        properties.put(ProducerConfig.BOOTSTRAP_SERVERS_CONFIG, bootstrapServers());
+        properties.put(ProducerConfig.KEY_SERIALIZER_CLASS_CONFIG, StringSerializer.class.getName());
+        properties.put(ProducerConfig.VALUE_SERIALIZER_CLASS_CONFIG, ByteArraySerializer.class.getName());
+        try (KafkaProducer<String, byte[]> producer = new KafkaProducer<>(properties)) {
+            producer.send(new ProducerRecord<>("fines.events", eventId, out.toByteArray()))
+                    .get(15, java.util.concurrent.TimeUnit.SECONDS);
+        }
+    }
+
+    @Test
     void openApiDocumentationIsPublishedAs31() throws Exception {
         HttpResponse<String> response = send("GET", "/v3/api-docs", null, null);
 
@@ -805,9 +1408,17 @@ class CirculationApiIntegrationTest {
         assertThat(doc.path("paths").has("/loans/{id}")).isTrue();
         assertThat(doc.path("paths").has("/loans/{id}/return")).isTrue();
         assertThat(doc.path("paths").has("/sagas/{id}")).isTrue();
+        assertThat(doc.path("paths").has("/holds")).isTrue();
+        assertThat(doc.path("paths").has("/holds/{id}")).isTrue();
+        assertThat(doc.path("paths").has("/holds/{id}/collect")).isTrue();
+        assertThat(doc.path("paths").has("/holds/expiry/run")).isTrue();
+        assertThat(doc.path("paths").has("/audit")).isTrue();
+        assertThat(doc.path("paths").has("/audit/verify")).isTrue();
+        assertThat(doc.path("paths").has("/audit/anchors")).isTrue();
         assertThat(doc.path("info").path("description").asText())
                 .contains("14-day", "STARTED", "COMPLETED", "FAILED", "ACTIVE", "RETURNED",
-                        "unpaid fines", "COMPENSATING", "COMPENSATED");
+                        "unpaid fines", "COMPENSATING", "COMPENSATED", "FIFO", "Redis distributed lock",
+                        "hold.ready", "hold.expired", "EXPIRED", "SHA-256", "audit", "MinIO");
     }
 
     @Test
@@ -879,6 +1490,14 @@ class CirculationApiIntegrationTest {
         return awaitEvent(record -> {
             GenericRecord payload = payload(record);
             return loanId.equals(text(payload, "loanId"))
+                    && eventType.equals(text(payload, "eventType"));
+        }, timeout);
+    }
+
+    private GenericRecord awaitHoldEvent(String holdId, String eventType, Duration timeout) throws Exception {
+        return awaitEvent(record -> {
+            GenericRecord payload = payload(record);
+            return holdId.equals(text(payload, "holdId"))
                     && eventType.equals(text(payload, "eventType"));
         }, timeout);
     }

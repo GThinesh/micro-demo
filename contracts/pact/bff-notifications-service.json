@@ -1,0 +1,32 @@
+{
+  "consumer": {
+    "name": "bff"
+  },
+  "provider": {
+    "name": "notifications-service"
+  },
+  "interactions": [
+    {
+      "description": "my notifications",
+      "request": {
+        "method": "GET",
+        "path": "/api/notifications/me",
+        "headers": {
+          "Authorization": "Bearer token"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "memberId": "m-1",
+          "username": "member1",
+          "notifications": [],
+          "unreadCount": 0
+        }
+      }
+    }
+  ]
+}

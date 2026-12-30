@@ -1,0 +1,5 @@
+site_name: Backend-for-Frontend
+nav:
+  - Overview: index.md
+plugins:
+  - techdocs-core

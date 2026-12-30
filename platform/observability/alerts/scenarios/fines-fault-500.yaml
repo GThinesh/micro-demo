@@ -1,0 +1,28 @@
+# Scenario fault injection used by scripts/alerts-scenario.sh: Fines returns
+# HTTP 500 for every request through the dev waypoint, which makes the borrow
+# saga fail (5xx on POST loans), opens the Circulation -> Fines circuit breaker
+# and burns the borrow-saga error budget. Deleted again on cleanup.
+apiVersion: networking.istio.io/v1
+kind: VirtualService
+metadata:
+  name: fines-fault-500
+  namespace: dev
+  labels:
+    app.kubernetes.io/part-of: micro-demo
+    observability.micro-demo/alerts-scenario: "true"
+spec:
+  hosts:
+    - fines
+  gateways:
+    - waypoint
+  http:
+    - fault:
+        abort:
+          percentage:
+            value: 100
+          httpStatus: 500
+      route:
+        - destination:
+            host: fines
+            port:
+              number: 8080

@@ -84,7 +84,9 @@ public class CirculationEventSchema {
                 null,
                 text(payload, "status"),
                 text(payload, "dueAt"),
-                text(payload, "returnedAt"));
+                text(payload, "returnedAt"),
+                text(payload, "holdId"),
+                text(payload, "expiresAt"));
     }
 
     private static String text(GenericRecord record, String field) {

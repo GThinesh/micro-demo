@@ -1,0 +1,31 @@
+apiVersion: backstage.io/v1alpha1
+kind: Component
+metadata:
+  name: backstage
+  title: Backstage Developer Portal
+  description: 'Internal developer portal with Catalog, Scaffolder and TechDocs plugins; runs as a capped host Node process.'
+  tags: [backstage, idp, catalog, scaffolder, techdocs]
+  annotations:
+    backstage.io/techdocs-ref: "dir:."
+    argocd/app-name: "backstage"
+    argocd/namespace: "dev"
+    grafana/dashboard-selector: 'service="backstage"'
+    grafana/alert-label-selector: 'service="backstage"'
+    micro-demo.io/system: "library-platform"
+  links:
+    - title: "Grafana dashboard"
+      url: http://localhost:3000/d/micro-demo-services?var-service=backstage
+    - title: "ArgoCD application"
+      url: http://localhost:8080/applications/backstage
+    - title: "Portal"
+      url: http://localhost:3000
+    - title: "Catalog backend API"
+      url: http://localhost:7007/api/catalog/entities
+spec:
+  type: service
+  owner: platform-team
+  lifecycle: production
+  system: library-platform
+  dependsOn:
+    - component:argocd
+    - component:observability

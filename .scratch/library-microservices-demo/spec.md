@@ -106,7 +106,7 @@ A local-first monorepo (`micro-demo`) that runs a complete library platform on a
 
 ### Delivery approach
 - Local-first, free/open-source only. Eight phases, each ending in a verifiable checkpoint and commits: P0 tooling and repo scaffold; P1 platform foundation; P2 core services; P3 frontend; P4 GitOps and CI/CD; P5 security, resilience, autoscaling; P6 Backstage IDP; P7 scenarios, dashboards, alerts, docs, demo script.
-- Machine budget is a first-class constraint: host 15.8 GB RAM / 8 cores; WSL Ubuntu raised to ~10 GB via `.wslconfig`; kind cluster runs inside WSL Ubuntu with Podman; Kustomize profiles/components let `core` run alone and optional layers (observability, gitops, IDP) toggle.
+- Machine budget is a first-class constraint: host 15.8 GB RAM / 8 cores; the Podman WSL2 machine is sized to ~10 GB via `.wslconfig`; kind runs on the local Podman machine on Windows (`KIND_EXPERIMENTAL_PROVIDER=podman`); Kustomize profiles/components let `core` run alone and optional layers (observability, gitops, IDP) toggle.
 - Repository initialized as a standalone public GitHub repo `GThinesh/micro-demo` from the currently empty folder nested inside northern-radar; it becomes its own git repository with GitHub Actions and GHCR.
 
 ### Technology stack
@@ -197,7 +197,7 @@ Monorepo areas: backend services (multi-module build), frontend SPA, platform ma
 
 ## Further Notes
 
-- Tooling to install in P0: Temurin JDK 25, kubectl, helm, kind, istioctl, argocd CLI, k6, sops, age, cosign, syft, trivy (winget/choco or direct binaries); WSL memory raised to ~10 GB via `.wslconfig`; kind inside WSL Ubuntu uses the existing Podman installation.
+- Tooling to install in P0: Temurin JDK 25, kubectl, helm, kind, istioctl, argocd CLI, k6, sops, age, cosign, syft, trivy (winget/choco or direct binaries); Podman machine memory raised to ~10 GB via `.wslconfig`; kind uses the local Podman machine on Windows.
 - Current environment facts: `gh` CLI not installed; Docker daemon not running; Podman machine exists (2 GB default, WSL-based) and WSL Ubuntu is present; host has ~3.3 GB free RAM at session start (user should close heavy apps before running the full profile).
 - Vault dev mode is in-memory: seeding of Transit key, database engine config, and policies must be automated and re-run on restart; this is a documented demo tradeoff.
 - Single PostgreSQL instance with per-service database and role is a deliberate resource tradeoff; the spec and docs must call out that one-database-per-service (or schema-per-service with separate roles) is the production posture.

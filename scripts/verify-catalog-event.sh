@@ -15,7 +15,7 @@ EVENT_TIMEOUT_MS="${EVENT_TIMEOUT_MS:-8000}"
 TOPIC="${CATALOG_EVENTS_TOPIC:-catalog.events}"
 
 kubectl -n dev rollout status deployment/catalog --timeout=30s >/dev/null
-kubectl -n dev exec deployment/catalog -- \
+MSYS_NO_PATHCONV=1 kubectl -n dev exec deployment/catalog -- \
   java -Dloader.main=com.microdemo.catalog.tools.CatalogEventVerifier \
   -cp /app/app.jar org.springframework.boot.loader.launch.PropertiesLauncher \
   --bootstrap redpanda.redpanda.svc.cluster.local:9092 \

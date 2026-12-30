@@ -1,0 +1,25 @@
+apiVersion: backstage.io/v1alpha1
+kind: Resource
+metadata:
+  name: redis
+  title: Redis
+  description: 'Redis cache-aside store and distributed lock for hold placement.'
+  tags: [redis, cache]
+  annotations:
+    backstage.io/techdocs-ref: "dir:."
+    argocd/app-name: "redis"
+    argocd/namespace: "dev"
+    grafana/dashboard-selector: 'service="redis"'
+    micro-demo.io/system: "library-platform"
+  links:
+    - title: "Grafana dashboard"
+      url: http://localhost:3000/d/micro-demo-services?var-service=redis
+    - title: "ArgoCD application"
+      url: http://localhost:8080/applications/redis
+spec:
+  type: cache
+  owner: platform-team
+  system: library-platform
+  dependsOn:
+    - component:catalog
+    - component:circulation

@@ -1,0 +1,19 @@
+# GitOps layer toggle marker. Included by profiles/gitops and profiles/full.
+# ArgoCD itself is installed by the gitops layer scripts; the environment
+# overlays and ArgoCD applications live under gitops/ when that layer is
+# present.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: portability-layer-gitops
+  namespace: dev
+  labels:
+    app.kubernetes.io/part-of: micro-demo
+    micro-demo/layer: gitops
+  annotations:
+    micro-demo/memory-budget: "~350 MiB (ArgoCD application controller + server + repo-server)"
+    micro-demo/toggle: "scripts/gitops-*.sh (or argocd install + gitops/apps)"
+data:
+  layer: gitops
+  enabled: "true"
+  description: "ArgoCD app-of-apps, dev/staging/prod overlays, drift and rollback"

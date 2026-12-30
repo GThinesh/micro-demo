@@ -1,0 +1,6 @@
+# Core + IDP layer (Backstage catalog/TechDocs/scaffolder toggle).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../core
+  - ../../layers/idp

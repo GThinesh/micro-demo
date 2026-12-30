@@ -1,0 +1,27 @@
+apiVersion: backstage.io/v1alpha1
+kind: Resource
+metadata:
+  name: minio
+  title: MinIO
+  description: 'S3-compatible object storage for covers, e-books and audit anchors.'
+  tags: [minio, s3, object-storage]
+  annotations:
+    backstage.io/techdocs-ref: "dir:."
+    argocd/app-name: "minio"
+    argocd/namespace: "dev"
+    grafana/dashboard-selector: 'service="minio"'
+    micro-demo.io/system: "library-platform"
+  links:
+    - title: "Grafana dashboard"
+      url: http://localhost:3000/d/micro-demo-services?var-service=minio
+    - title: "ArgoCD application"
+      url: http://localhost:8080/applications/minio
+    - title: "In-cluster endpoint"
+      url: http://minio.dev.svc.cluster.local:9000
+spec:
+  type: object-storage
+  owner: platform-team
+  system: library-platform
+  dependsOn:
+    - component:catalog
+    - component:circulation

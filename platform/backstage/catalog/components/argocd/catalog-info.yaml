@@ -1,0 +1,26 @@
+apiVersion: backstage.io/v1alpha1
+kind: Component
+metadata:
+  name: argocd
+  title: ArgoCD GitOps Controller
+  description: 'App-of-apps GitOps controller syncing dev, staging and prod overlays from this repository.'
+  tags: [gitops, argocd, kustomize]
+  annotations:
+    backstage.io/techdocs-ref: "dir:."
+    argocd/app-name: "argocd"
+    argocd/namespace: "dev"
+    grafana/dashboard-selector: 'service="argocd"'
+    grafana/alert-label-selector: 'service="argocd"'
+    micro-demo.io/system: "library-platform"
+  links:
+    - title: "Grafana dashboard"
+      url: http://localhost:3000/d/micro-demo-services?var-service=argocd
+    - title: "ArgoCD application"
+      url: http://localhost:8080/applications/argocd
+    - title: "ArgoCD UI (port-forward)"
+      url: http://localhost:8080/applications
+spec:
+  type: service
+  owner: platform-team
+  lifecycle: production
+  system: library-platform

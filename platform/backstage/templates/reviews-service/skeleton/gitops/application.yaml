@@ -1,0 +1,25 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: ${{ values.serviceName }}
+  namespace: argocd
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+  labels:
+    app.kubernetes.io/part-of: micro-demo
+    app.kubernetes.io/managed-by: backstage-scaffolder
+spec:
+  project: default
+  source:
+    repoURL: ${{ values.gitRepoUrl }}
+    targetRevision: HEAD
+    path: k8s/overlays/${{ values.namespace }}
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: ${{ values.namespace }}
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=false

@@ -11,8 +11,8 @@ if ! java -version 2>&1 | grep -q 'version "25'; then
   exit 1
 fi
 
-echo "build: packaging catalog, search, members, circulation, fines and notifications services"
-mvn -q -B -f services/pom.xml -pl catalog,search,members,circulation,fines,notifications -am -DskipTests -Dmaven.test.skip=true package
+echo "build: packaging catalog, search, members, circulation, fines, notifications and bff services"
+mvn -q -B -f services/pom.xml -pl catalog,search,members,circulation,fines,notifications,bff -am -DskipTests -Dmaven.test.skip=true package
 
 echo "build: building frontend"
 pnpm --dir frontend install --frozen-lockfile

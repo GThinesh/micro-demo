@@ -1,0 +1,39 @@
+{
+  "consumer": {
+    "name": "bff"
+  },
+  "provider": {
+    "name": "search-service"
+  },
+  "interactions": [
+    {
+      "description": "search books",
+      "request": {
+        "method": "GET",
+        "path": "/api/search/books?q=clean"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "query": "clean",
+          "hits": [
+            {
+              "id": "book-1",
+              "title": "Clean Code",
+              "author": "Robert Martin",
+              "isbn": "9780132350884",
+              "subject": "Software",
+              "totalCopies": 3,
+              "availableCopies": 2
+            }
+          ],
+          "estimatedTotalHits": 1,
+          "limit": 10
+        }
+      }
+    }
+  ]
+}

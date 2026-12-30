@@ -855,3 +855,23 @@ a {
   font-weight: 600;
   color: var(--good);
 }
+
+.member-status.status-waiting {
+  color: var(--accent);
+  background: rgb(138 59 46 / 12%);
+}
+
+.member-status.status-ready {
+  color: var(--good);
+  background: rgb(47 107 69 / 12%);
+}
+
+.member-status.status-fulfilled {
+  color: var(--muted);
+  background: rgb(109 100 89 / 12%);
+}
+
+.member-status.status-expired {
+  color: var(--bad);
+  background: rgb(155 59 47 / 12%);
+}

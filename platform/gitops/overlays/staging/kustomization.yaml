@@ -1,0 +1,50 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: staging
+resources:
+  - ../../base
+images:
+  - name: localhost:5001/micro-demo/catalog
+    newTag: staging
+  - name: localhost:5001/micro-demo/search
+    newTag: staging
+  - name: localhost:5001/micro-demo/members
+    newTag: staging
+  - name: localhost:5001/micro-demo/circulation
+    newTag: staging
+  - name: localhost:5001/micro-demo/fines
+    newTag: staging
+  - name: localhost:5001/micro-demo/notifications
+    newTag: staging
+  - name: localhost:5001/micro-demo/bff
+    newTag: staging
+  - name: localhost:5001/micro-demo/frontend
+    newTag: staging
+replicas:
+  - name: catalog
+    count: 2
+  - name: search
+    count: 1
+  - name: members
+    count: 1
+  - name: circulation
+    count: 1
+  - name: fines
+    count: 1
+  - name: notifications
+    count: 1
+  - name: bff
+    count: 1
+  - name: frontend
+    count: 2
+configMapGenerator:
+  - name: micro-demo-env
+    literals:
+      - ENVIRONMENT=staging
+      - LOG_LEVEL=DEBUG
+      - FEATURE_CANARY=true
+    options:
+      labels:
+        app.kubernetes.io/part-of: micro-demo
+commonAnnotations:
+  micro-demo.io/environment: staging

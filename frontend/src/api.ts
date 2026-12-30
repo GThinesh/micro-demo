@@ -1,9 +1,13 @@
 import { accessToken } from './auth';
 import type {
+  AuditAnchor,
+  AuditRecord,
+  AuditVerification,
   BookDetail,
   BookSummary,
   Copy,
   Fine,
+  Hold,
   Loan,
   Member,
   MemberFinesResponse,
@@ -12,12 +16,12 @@ import type {
   SearchResponse,
 } from './types';
 
-const BASE = '/api/catalog';
-const SEARCH_BASE = '/api/search';
-const MEMBERS_BASE = '/api/members';
-const CIRCULATION_BASE = '/api/circulation';
-const FINES_BASE = '/api/fines';
-const NOTIFICATIONS_BASE = '/api/notifications';
+const BASE = '/api/bff/catalog';
+const SEARCH_BASE = '/api/bff/search';
+const MEMBERS_BASE = '/api/bff/members';
+const CIRCULATION_BASE = '/api/bff/circulation';
+const FINES_BASE = '/api/bff/fines';
+const NOTIFICATIONS_BASE = '/api/bff/notifications';
 
 async function getJson<T>(url: string): Promise<T> {
   const response = await fetch(url);
@@ -191,6 +195,30 @@ export async function returnLoan(id: string): Promise<Loan> {
     throw new Error(await errorMessage(response));
   }
   return response.json() as Promise<Loan>;
+}
+
+export function fetchMyHolds(): Promise<Hold[]> {
+  return authGetJson<Hold[]>(`${CIRCULATION_BASE}/holds`);
+}
+
+export function placeHold(bookId: string): Promise<Hold> {
+  return authJsonMutation<Hold>(`${CIRCULATION_BASE}/holds`, 'POST', { bookId });
+}
+
+export function collectHold(id: string): Promise<Loan> {
+  return authPostJson<Loan>(`${CIRCULATION_BASE}/holds/${encodeURIComponent(id)}/collect`);
+}
+
+export function fetchAuditRecords(): Promise<AuditRecord[]> {
+  return authGetJson<AuditRecord[]>(`${CIRCULATION_BASE}/audit`);
+}
+
+export function verifyAudit(): Promise<AuditVerification> {
+  return authGetJson<AuditVerification>(`${CIRCULATION_BASE}/audit/verify`);
+}
+
+export function writeAuditAnchor(): Promise<AuditAnchor> {
+  return authPostJson<AuditAnchor>(`${CIRCULATION_BASE}/audit/anchors`);
 }
 
 export function fetchMyFines(): Promise<MemberFinesResponse> {

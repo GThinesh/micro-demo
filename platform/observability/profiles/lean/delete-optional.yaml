@@ -1,0 +1,41 @@
+$patch: delete
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: loki
+  namespace: observability
+---
+$patch: delete
+apiVersion: v1
+kind: Service
+metadata:
+  name: loki
+  namespace: observability
+---
+$patch: delete
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: loki-config
+  namespace: observability
+---
+$patch: delete
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: tempo
+  namespace: observability
+---
+$patch: delete
+apiVersion: v1
+kind: Service
+metadata:
+  name: tempo
+  namespace: observability
+---
+$patch: delete
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: tempo-config
+  namespace: observability

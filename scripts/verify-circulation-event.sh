@@ -14,7 +14,7 @@ EVENT_TIMEOUT_MS="${EVENT_TIMEOUT_MS:-8000}"
 TOPIC="${CIRCULATION_EVENTS_TOPIC:-circulation.events}"
 
 kubectl -n dev rollout status deployment/circulation --timeout=30s >/dev/null
-kubectl -n dev exec deployment/circulation -- \
+MSYS_NO_PATHCONV=1 kubectl -n dev exec deployment/circulation -- \
   java -Dloader.main=com.microdemo.circulation.tools.CirculationEventVerifier \
   -cp /app/app.jar org.springframework.boot.loader.launch.PropertiesLauncher \
   --bootstrap redpanda.redpanda.svc.cluster.local:9092 \

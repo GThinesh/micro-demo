@@ -53,7 +53,7 @@ test('librarian manages a book with cover and e-book; member sees the cover', as
   await page.getByRole('link', { name: new RegExp(title) }).click();
   await expect(page).toHaveURL(/\/books\/[0-9a-f-]+$/);
   const bookId = page.url().split('/').pop()!;
-  const bookPath = `/api/catalog/books/${bookId}`;
+  const bookPath = `/api/bff/catalog/books/${bookId}`;
 
   // Edit the book.
   await expect(page.getByRole('heading', { level: 1, name: title })).toBeVisible();

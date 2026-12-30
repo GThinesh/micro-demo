@@ -125,6 +125,19 @@ final class NotificationTestEvents {
     void publishCirculationEvent(String eventId, String eventType, UUID memberId, UUID loanId,
                                  UUID bookId, UUID copyId, String dueAt, String returnedAt,
                                  String status) throws Exception {
+        publishCirculationEvent(eventId, eventType, memberId, loanId, bookId, copyId, dueAt, returnedAt,
+                status, null, null);
+    }
+
+    void publishHoldEvent(String eventId, String eventType, UUID memberId, UUID holdId,
+                          UUID bookId, UUID copyId, String expiresAt, String status) throws Exception {
+        publishCirculationEvent(eventId, eventType, memberId, null, bookId, copyId, null, null,
+                status, holdId, expiresAt);
+    }
+
+    private void publishCirculationEvent(String eventId, String eventType, UUID memberId, UUID loanId,
+                                         UUID bookId, UUID copyId, String dueAt, String returnedAt,
+                                         String status, UUID holdId, String expiresAt) throws Exception {
         Schema payloadSchema = circulationSchema.getField("payload").schema();
         GenericRecord payload = new GenericData.Record(payloadSchema);
         payload.put("eventType", eventType);
@@ -132,10 +145,12 @@ final class NotificationTestEvents {
         payload.put("memberId", memberId == null ? null : memberId.toString());
         payload.put("bookId", bookId == null ? null : bookId.toString());
         payload.put("copyId", copyId == null ? null : copyId.toString());
-        payload.put("sagaId", UUID.randomUUID().toString());
+        payload.put("sagaId", loanId == null ? null : UUID.randomUUID().toString());
         payload.put("status", status);
         payload.put("dueAt", dueAt);
         payload.put("returnedAt", returnedAt);
+        payload.put("holdId", holdId == null ? null : holdId.toString());
+        payload.put("expiresAt", expiresAt);
 
         GenericRecord record = new GenericData.Record(circulationSchema);
         record.put("eventId", eventId);

@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { borrowBook, fetchBook } from '../api';
+import { borrowBook, fetchBook, placeHold } from '../api';
 import { availabilityLabel } from '../availability';
 import { useAuth } from '../auth-context';
 import { EditBookPanel } from '../components/EditBookPanel';
@@ -19,6 +19,16 @@ export function BookDetailPage({ id }: { id: string }) {
   const { data: book, error } = useQuery({
     queryKey: ['book', id],
     queryFn: () => fetchBook(id),
+  });
+  const holdMutation = useMutation({
+    mutationFn: () => placeHold(id),
+    onSuccess: async () => {
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['book', id] }),
+        queryClient.invalidateQueries({ queryKey: ['books'] }),
+        queryClient.invalidateQueries({ queryKey: ['holds'] }),
+      ]);
+    },
   });
   const borrowMutation = useMutation({
     mutationFn: () => borrowBook(id),
@@ -100,7 +110,18 @@ export function BookDetailPage({ id }: { id: string }) {
               </button>
             )}
             {user && book.availableCopies === 0 && (
-              <p className="borrow-hint">All copies are currently on loan.</p>
+              <>
+                <p className="borrow-hint">All copies are currently on loan.</p>
+                <button
+                  type="button"
+                  className="auth-button"
+                  data-testid="place-hold-button"
+                  disabled={holdMutation.isPending}
+                  onClick={() => holdMutation.mutate()}
+                >
+                  {holdMutation.isPending ? 'Placing hold…' : 'Place hold'}
+                </button>
+              </>
             )}
             {borrowMutation.isSuccess && (
               <p className="state success borrow-status" role="status" data-testid="borrow-status">
@@ -110,6 +131,16 @@ export function BookDetailPage({ id }: { id: string }) {
             {borrowMutation.isError && (
               <p className="state error borrow-status" role="alert" data-testid="borrow-error">
                 Could not borrow this book: {borrowMutation.error.message}
+              </p>
+            )}
+            {holdMutation.isSuccess && (
+              <p className="state success borrow-status" role="status" data-testid="hold-status">
+                Hold placed. Queue position {holdMutation.data.position ?? '—'}.
+              </p>
+            )}
+            {holdMutation.isError && (
+              <p className="state error borrow-status" role="alert" data-testid="hold-error">
+                Could not place hold: {holdMutation.error.message}
               </p>
             )}
           </div>

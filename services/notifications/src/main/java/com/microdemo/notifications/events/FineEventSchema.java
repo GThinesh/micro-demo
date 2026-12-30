@@ -84,6 +84,8 @@ public class FineEventSchema {
                 integer(payload, "days"),
                 text(payload, "status"),
                 null,
+                null,
+                null,
                 null);
     }
 

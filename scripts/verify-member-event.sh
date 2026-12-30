@@ -15,7 +15,7 @@ EVENT_TIMEOUT_MS="${EVENT_TIMEOUT_MS:-8000}"
 TOPIC="${MEMBERS_EVENTS_TOPIC:-members.events}"
 
 kubectl -n dev rollout status deployment/members --timeout=30s >/dev/null
-kubectl -n dev exec deployment/members -- \
+MSYS_NO_PATHCONV=1 kubectl -n dev exec deployment/members -- \
   java -Dloader.main=com.microdemo.members.tools.MembersEventVerifier \
   -cp /app/app.jar org.springframework.boot.loader.launch.PropertiesLauncher \
   --bootstrap redpanda.redpanda.svc.cluster.local:9092 \

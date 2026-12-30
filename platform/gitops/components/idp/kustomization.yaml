@@ -1,0 +1,18 @@
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+# Optional IDP layer: Backstage catalog discovery labels. Backstage itself runs
+# as a host process / separate optional profile outside the core budget.
+configMapGenerator:
+  - name: layer-idp
+    literals:
+      - layer=idp
+      - enabled=true
+patches:
+  - target:
+      group: apps
+      version: v1
+      kind: Deployment
+    patch: |-
+      - op: add
+        path: /spec/template/metadata/labels/backstage.io~1kubernetes-id
+        value: micro-demo

@@ -1,0 +1,5 @@
+site_name: Mailpit
+nav:
+  - Overview: index.md
+plugins:
+  - techdocs-core

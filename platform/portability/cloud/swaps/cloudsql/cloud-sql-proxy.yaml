@@ -1,0 +1,65 @@
+# Cloud SQL Auth Proxy: terminates IAM-authenticated connections from GKE
+# Workload Identity to the managed Cloud SQL for PostgreSQL instance (private
+# IP). Exposed cluster-internally as the `postgres` Service (patched selector
+# `app: cloud-sql-proxy`), so application JDBC URLs stay unchanged.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: cloud-sql-proxy
+  namespace: dev
+  labels:
+    app: cloud-sql-proxy
+    app.kubernetes.io/part-of: micro-demo
+  annotations:
+    # Replace PROJECT_ID and bind roles/iam.workloadIdentityUser for the
+    # Kubernetes service account dev/cloud-sql-proxy.
+    iam.gke.io/gcp-service-account: cloud-sql-proxy@PROJECT_ID.iam.gserviceaccount.com
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: cloud-sql-proxy
+  namespace: dev
+  labels:
+    app: cloud-sql-proxy
+    app.kubernetes.io/part-of: micro-demo
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: cloud-sql-proxy
+  template:
+    metadata:
+      labels:
+        app: cloud-sql-proxy
+    spec:
+      serviceAccountName: cloud-sql-proxy
+      containers:
+        - name: cloud-sql-proxy
+          image: gcr.io/cloud-sql-connectors/cloud-sql-proxy:2.14.1
+          args:
+            - "--private-ip"
+            - "--address=0.0.0.0"
+            - "--port=5432"
+            - "--auto-iam-authn"
+            # Replace with <project>:<region>:<instance> for your Cloud SQL instance.
+            - "PROJECT_ID:REGION:INSTANCE"
+          ports:
+            - name: postgres
+              containerPort: 5432
+          readinessProbe:
+            tcpSocket:
+              port: postgres
+            periodSeconds: 5
+          livenessProbe:
+            tcpSocket:
+              port: postgres
+            initialDelaySeconds: 15
+            periodSeconds: 10
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              cpu: 500m
+              memory: 128Mi

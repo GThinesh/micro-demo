@@ -15,7 +15,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        service: [catalog, search, members, circulation, fines, notifications]
+        service: [catalog, search, members, circulation, fines, notifications, bff]
     steps:
       - uses: actions/checkout@v4
 
@@ -52,6 +52,44 @@ jobs:
           tags: |
             ghcr.io/${{ steps.image.outputs.owner }}/micro-demo/${{ matrix.service }}:${{ github.sha }}
             ghcr.io/${{ steps.image.outputs.owner }}/micro-demo/${{ matrix.service }}:latest
+
+  contracts:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK 25
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "25"
+          cache: maven
+
+      - name: Run Pact contract tests (BFF -> services REST, Circulation -> Catalog gRPC)
+        run: mvn -B -f services/pom.xml -pl bff,circulation -am test -Dtest='BffPactContractTest,CatalogGrpcPactContractTest' -Dsurefire.failIfNoSpecifiedTests=false
+
+  platform-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: azure/setup-kubectl@v4
+        with:
+          version: v1.38.0
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install PyYAML
+        run: pip install pyyaml
+
+      - name: Run platform/delivery static suites
+        run: |
+          for t in observability_test alerts_test resilience_test autoscaling_test gitops_test canary_test supply_chain_test backstage_test scaffolder_test portability_test tour_test; do
+            echo "=== tests/$t.sh ==="
+            bash "tests/$t.sh"
+          done
 
   frontend:
     runs-on: ubuntu-latest

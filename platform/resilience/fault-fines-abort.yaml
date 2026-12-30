@@ -1,0 +1,30 @@
+# Istio fault injection: make every call to Fines abort with HTTP 500.
+# Apply this manifest to make the Circulation -> Fines call fail, proving that
+# the borrow saga degrades gracefully (HTTP 503) and compensates the reserved copy.
+# Remove it (kubectl delete -f ...) to restore normal behaviour.
+apiVersion: networking.istio.io/v1
+kind: VirtualService
+metadata:
+  name: fines-fault-abort
+  namespace: dev
+  labels:
+    app.kubernetes.io/part-of: micro-demo
+    micro-demo/fault: fines-abort
+spec:
+  hosts:
+    - fines.dev.svc.cluster.local
+  http:
+    - name: inject-http-500
+      match:
+        - uri:
+            prefix: /api/fines
+      fault:
+        abort:
+          percentage:
+            value: 100
+          httpStatus: 500
+      route:
+        - destination:
+            host: fines.dev.svc.cluster.local
+            port:
+              number: 8080

@@ -1,0 +1,24 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: micro-demo-staging
+  namespace: argocd
+  labels:
+    app.kubernetes.io/part-of: micro-demo
+    micro-demo.io/environment: staging
+spec:
+  project: micro-demo
+  source:
+    repoURL: https://github.com/GThinesh/micro-demo.git
+    targetRevision: main
+    path: platform/gitops/overlays/staging
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: staging
+  syncPolicy:
+    # Staging and prod sync on demand (scripts/gitops-sync.sh sync staging)
+    # so the single-node kind cluster only runs them when demonstrated.
+    syncOptions:
+      - CreateNamespace=false
+      - ApplyOutOfSyncOnly=true
+  revisionHistoryLimit: 10

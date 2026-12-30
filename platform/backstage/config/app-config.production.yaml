@@ -1,0 +1,25 @@
+# Optional in-cluster overrides for the memory-capped Backstage deployment
+# (platform/backstage/k8s/). The documented default runs Backstage as a capped
+# host Node process outside the WSL memory cap.
+app:
+  baseUrl: http://localhost:3000
+
+backend:
+  baseUrl: http://localhost:7007
+  listen:
+    port: 7007
+    host: 0.0.0.0
+  database:
+    client: better-sqlite3
+    connection: /tmp/backstage.sqlite
+
+techdocs:
+  builder: local
+  generator:
+    runIn: local
+  publisher:
+    type: local
+
+auth:
+  providers:
+    guest: {}

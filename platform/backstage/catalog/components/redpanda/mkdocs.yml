@@ -1,0 +1,5 @@
+site_name: Redpanda Event Backbone
+nav:
+  - Overview: index.md
+plugins:
+  - techdocs-core

@@ -21,6 +21,8 @@ public class NotificationRenderer {
             case "fine.delinquent" -> fineDelinquent(event);
             case "loan.borrowed" -> loanBorrowed(event);
             case "loan.returned" -> loanReturned(event);
+            case "hold.ready" -> holdReady(event);
+            case "hold.expired" -> holdExpired(event);
             default -> null;
         };
     }
@@ -67,6 +69,21 @@ public class NotificationRenderer {
         String body = "You returned book " + shortId(event.bookId()) + " (loan " + shortId(event.loanId())
                 + ")" + returned + ".";
         return new NotificationContent("Book returned", body);
+    }
+
+    private NotificationContent holdReady(NotificationEvent event) {
+        String deadline = event.expiresAt() == null || event.expiresAt().isBlank()
+                ? "soon"
+                : event.expiresAt();
+        String body = "A copy of book " + shortId(event.bookId()) + " is ready for pickup (hold "
+                + shortId(event.holdId()) + "). Collect it by " + deadline + ".";
+        return new NotificationContent("Hold ready for pickup", body);
+    }
+
+    private NotificationContent holdExpired(NotificationEvent event) {
+        String body = "Your hold " + shortId(event.holdId()) + " for book " + shortId(event.bookId())
+                + " expired without pickup and passed to the next member in the queue.";
+        return new NotificationContent("Hold expired", body);
     }
 
     private static long value(Long number) {

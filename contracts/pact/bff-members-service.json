@@ -1,0 +1,37 @@
+{
+  "consumer": {
+    "name": "bff"
+  },
+  "provider": {
+    "name": "members-service"
+  },
+  "interactions": [
+    {
+      "description": "my profile",
+      "request": {
+        "method": "GET",
+        "path": "/api/members/me",
+        "headers": {
+          "Authorization": "Bearer token"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "id": "m-1",
+          "username": "member1",
+          "displayName": "Member One",
+          "status": "ACTIVE",
+          "email": "member1@library.test",
+          "phone": "+1",
+          "address": "A",
+          "createdAt": "2026-01-01T00:00:00Z",
+          "updatedAt": "2026-01-01T00:00:00Z"
+        }
+      }
+    }
+  ]
+}

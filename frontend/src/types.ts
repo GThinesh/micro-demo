@@ -72,6 +72,24 @@ export interface Loan {
   sagaState: BorrowSagaState | null;
 }
 
+export type HoldStatus = 'WAITING' | 'READY' | 'FULFILLED' | 'EXPIRED';
+
+export interface Hold {
+  id: string;
+  memberId: string;
+  memberUsername: string;
+  bookId: string;
+  bookTitle: string | null;
+  bookAuthor: string | null;
+  copyId: string | null;
+  status: HoldStatus;
+  position: number | null;
+  createdAt: string;
+  readyAt: string | null;
+  expiresAt: string | null;
+  collectedAt: string | null;
+}
+
 export type FineStatus = 'UNPAID' | 'PAID';
 
 export interface Fine {
@@ -122,4 +140,36 @@ export interface MemberNotificationsResponse {
   username: string;
   notifications: Notification[];
   unreadCount: number;
+}
+
+export interface AuditRecord {
+  id: string;
+  seq: number;
+  eventType: string;
+  aggregateType: string;
+  aggregateId: string;
+  actor: string;
+  occurredAt: string;
+  payload: string;
+  prevHash: string;
+  hash: string;
+}
+
+export interface AuditVerification {
+  valid: boolean;
+  recordsChecked: number;
+  tamperedPosition: number | null;
+  tamperedRecordId: string | null;
+  expectedHash: string | null;
+  actualHash: string | null;
+  message: string;
+}
+
+export interface AuditAnchor {
+  date: string;
+  chainHead: string;
+  recordCount: number;
+  anchoredAt: string;
+  bucket: string;
+  key: string;
 }

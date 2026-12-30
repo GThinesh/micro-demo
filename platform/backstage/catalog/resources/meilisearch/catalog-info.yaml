@@ -1,0 +1,24 @@
+apiVersion: backstage.io/v1alpha1
+kind: Resource
+metadata:
+  name: meilisearch
+  title: Meilisearch
+  description: 'Meilisearch full-text search index for the search CQRS read model.'
+  tags: [meilisearch, search]
+  annotations:
+    backstage.io/techdocs-ref: "dir:."
+    argocd/app-name: "meilisearch"
+    argocd/namespace: "dev"
+    grafana/dashboard-selector: 'service="meilisearch"'
+    micro-demo.io/system: "library-platform"
+  links:
+    - title: "Grafana dashboard"
+      url: http://localhost:3000/d/micro-demo-services?var-service=meilisearch
+    - title: "ArgoCD application"
+      url: http://localhost:8080/applications/meilisearch
+spec:
+  type: search
+  owner: platform-team
+  system: library-platform
+  dependsOn:
+    - component:search

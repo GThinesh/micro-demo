@@ -1,0 +1,8 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: prod
+  labels:
+    app.kubernetes.io/part-of: micro-demo
+    istio.io/dataplane-mode: ambient
+    istio.io/use-waypoint: waypoint

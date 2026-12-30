@@ -1,0 +1,23 @@
+# GCS swap marker + operator notes. Replaces the in-cluster MinIO StatefulSet
+# with Google Cloud Storage's S3-compatible XML API. Services keep using the
+# application's existing S3 client; only the endpoint, region and HMAC key
+# secret change. Pre-create the buckets `catalog-media` and `audit-anchors` in
+# the GCS project (the S3 CreateBucket call is not supported by GCS interop)
+# and create the `gcs-hmac-credentials` Secret with keys ACCESS_ID and SECRET
+# from a GCS service-account HMAC key. See docs/portability.md.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: portability-gcs-swap
+  namespace: dev
+  labels:
+    app.kubernetes.io/part-of: micro-demo
+    micro-demo/swap: gcs
+  annotations:
+    micro-demo/replaces: "platform/minio.yaml (StatefulSet + Service minio)"
+data:
+  swap: gcs
+  endpoint: "https://storage.googleapis.com"
+  region: "auto"
+  buckets: "catalog-media,audit-anchors"
+  credentialsSecret: "gcs-hmac-credentials (keys: ACCESS_ID, SECRET)"

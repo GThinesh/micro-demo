@@ -39,7 +39,8 @@ public class NotificationsConfig {
                         .version("v1")
                         .description("""
                                 Member notification inbox fed by fines.events (fine.accrued, fine.paid,
-                                fine.delinquent) and circulation.events (loan.borrowed, loan.returned). Each
+                                fine.delinquent) and circulation.events (loan.borrowed, loan.returned,
+                                hold.ready, hold.expired). Each
                                 domain event is consumed once (processed_event inbox dedup + unique
                                 source_event_id), recorded in the member's inbox, and sent as an email through
                                 Mailpit using the contact email resolved from Members over the mesh. Email

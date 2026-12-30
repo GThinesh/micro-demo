@@ -1,0 +1,26 @@
+apiVersion: backstage.io/v1alpha1
+kind: Resource
+metadata:
+  name: mailpit
+  title: Mailpit
+  description: 'SMTP sink and web inbox capturing outgoing notification emails.'
+  tags: [mailpit, smtp]
+  annotations:
+    backstage.io/techdocs-ref: "dir:."
+    argocd/app-name: "mailpit"
+    argocd/namespace: "dev"
+    grafana/dashboard-selector: 'service="mailpit"'
+    micro-demo.io/system: "library-platform"
+  links:
+    - title: "Grafana dashboard"
+      url: http://localhost:3000/d/micro-demo-services?var-service=mailpit
+    - title: "ArgoCD application"
+      url: http://localhost:8080/applications/mailpit
+    - title: "Web UI"
+      url: http://localhost:8000/mailpit/
+spec:
+  type: smtp
+  owner: platform-team
+  system: library-platform
+  dependsOn:
+    - component:notifications

@@ -1,0 +1,4 @@
+# Local cosign key pair is generated here by scripts/cosign-keygen.sh.
+# Never commit private signing material.
+*
+!.gitignore

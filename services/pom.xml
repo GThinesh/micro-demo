@@ -23,6 +23,7 @@
     <module>circulation</module>
     <module>fines</module>
     <module>notifications</module>
+    <module>bff</module>
   </modules>
 
   <properties>

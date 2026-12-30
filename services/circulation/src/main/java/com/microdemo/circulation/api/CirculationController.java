@@ -39,8 +39,9 @@ public class CirculationController {
                     + "14-day loan and records loan.borrowed. A fines refusal compensates by releasing the copy.")
     public LoanResponse borrow(@Valid @RequestBody BorrowRequest request,
                                @AuthenticationPrincipal Jwt jwt,
-                               @RequestHeader(HttpHeaders.AUTHORIZATION) String authorization) {
-        return circulationService.borrow(request.bookId(), jwt, authorization);
+                               @RequestHeader(HttpHeaders.AUTHORIZATION) String authorization,
+                               @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey) {
+        return circulationService.borrow(request.bookId(), jwt, authorization, idempotencyKey);
     }
 
     @GetMapping("/loans")

@@ -1,0 +1,26 @@
+apiVersion: backstage.io/v1alpha1
+kind: Component
+metadata:
+  name: redpanda
+  title: Redpanda Event Backbone
+  description: 'Kafka-compatible broker and schema registry carrying Avro domain events and retry/DLQ topics.'
+  tags: [kafka, redpanda, avro, schema-registry]
+  annotations:
+    backstage.io/techdocs-ref: "dir:."
+    argocd/app-name: "redpanda"
+    argocd/namespace: "dev"
+    grafana/dashboard-selector: 'service="redpanda"'
+    grafana/alert-label-selector: 'service="redpanda"'
+    micro-demo.io/system: "library-platform"
+  links:
+    - title: "Grafana dashboard"
+      url: http://localhost:3000/d/micro-demo-services?var-service=redpanda
+    - title: "ArgoCD application"
+      url: http://localhost:8080/applications/redpanda
+    - title: "Schema registry (in-cluster)"
+      url: http://redpanda.redpanda.svc.cluster.local:8081
+spec:
+  type: service
+  owner: platform-team
+  lifecycle: production
+  system: library-platform

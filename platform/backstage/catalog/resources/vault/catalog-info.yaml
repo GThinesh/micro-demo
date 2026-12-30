@@ -1,0 +1,27 @@
+apiVersion: backstage.io/v1alpha1
+kind: Resource
+metadata:
+  name: vault
+  title: Vault
+  description: 'Vault dev server providing Transit KEK and dynamic database credentials.'
+  tags: [vault, secrets, transit]
+  annotations:
+    backstage.io/techdocs-ref: "dir:."
+    argocd/app-name: "vault"
+    argocd/namespace: "dev"
+    grafana/dashboard-selector: 'service="vault"'
+    micro-demo.io/system: "library-platform"
+  links:
+    - title: "Grafana dashboard"
+      url: http://localhost:3000/d/micro-demo-services?var-service=vault
+    - title: "ArgoCD application"
+      url: http://localhost:8080/applications/vault
+    - title: "In-cluster endpoint"
+      url: http://vault.dev.svc.cluster.local:8200
+spec:
+  type: secrets
+  owner: platform-team
+  system: library-platform
+  dependsOn:
+    - component:members
+    - component:catalog

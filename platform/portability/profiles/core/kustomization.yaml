@@ -1,0 +1,7 @@
+# Core profile: only the platform data plane, Kong, Istio waypoint, the seven
+# services and the frontend. No observability/gitops/IDP layers, so it fits the
+# tightest memory budget.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../../base/core

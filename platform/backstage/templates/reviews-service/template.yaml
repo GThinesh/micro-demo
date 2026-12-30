@@ -1,0 +1,155 @@
+apiVersion: scaffolder.backstage.io/v1beta3
+kind: Template
+metadata:
+  name: reviews-service-template
+  title: Golden Path — Spring Boot Reviews Service
+  description: >-
+    Scaffolds a production-shaped Spring Boot 4 / Java 25 Reviews service with
+    health and actuator probes, OpenAPI, tests, Dockerfile, CI with Trivy/Syft/
+    cosign, observability defaults, Istio ambient mTLS enrollment, ArgoCD
+    Application, catalog-info.yaml and a TechDocs skeleton.
+  tags:
+    - golden-path
+    - spring-boot
+    - java
+    - reviews
+    - recommended
+  links:
+    - title: Golden path documentation
+      url: https://github.com/GThinesh/micro-demo/blob/main/docs/golden-path-scaffolder.md
+spec:
+  owner: platform-team
+  type: service
+  parameters:
+    - title: Service identity
+      required:
+        - serviceName
+        - owner
+        - system
+      properties:
+        serviceName:
+          title: Service name
+          type: string
+          default: reviews
+          pattern: '^[a-z][a-z0-9]*$'
+          description: Lowercase identifier used for the catalog entity, ArgoCD app, image and Kubernetes resources.
+        owner:
+          title: Owner group
+          type: string
+          default: library-team
+          ui:field: OwnerPicker
+          ui:options:
+            catalogFilter:
+              kind: Group
+        system:
+          title: System
+          type: string
+          default: library-platform
+          ui:field: EntityPicker
+          ui:options:
+            catalogFilter:
+              kind: System
+            defaultKind: System
+        description:
+          title: Description
+          type: string
+          default: Book reviews service for the library platform
+          ui:widget: textarea
+    - title: Repository
+      required:
+        - repoUrl
+        - gitRepoUrl
+      properties:
+        repoUrl:
+          title: Repository location
+          type: string
+          default: github.com?owner=GThinesh&repo=reviews
+          ui:field: RepoUrlPicker
+          ui:options:
+            allowedHosts:
+              - github.com
+        gitRepoUrl:
+          title: Git clone URL (for ArgoCD)
+          type: string
+          default: https://github.com/GThinesh/reviews.git
+          description: HTTPS clone URL embedded in gitops/application.yaml.
+    - title: Deployment
+      required:
+        - namespace
+        - imageRepository
+      properties:
+        namespace:
+          title: Environment namespace
+          type: string
+          default: dev
+          enum:
+            - dev
+            - staging
+            - prod
+        imageRepository:
+          title: Container image repository
+          type: string
+          default: ghcr.io/gthinesh/micro-demo/reviews
+          description: Image repository used by the Kustomize overlays (CI pushes here; override with localhost:5001/micro-demo/reviews for local registry deploys).
+        issuer:
+          title: OIDC issuer URL
+          type: string
+          default: http://localhost:8000/auth/realms/library
+  steps:
+    - id: fetch-template
+      name: Render Reviews service skeleton
+      action: fetch:template
+      input:
+        url: ./skeleton
+        targetPath: .
+        values:
+          serviceName: ${{ parameters.serviceName }}
+          owner: ${{ parameters.owner }}
+          system: ${{ parameters.system }}
+          description: ${{ parameters.description }}
+          namespace: ${{ parameters.namespace }}
+          imageRepository: ${{ parameters.imageRepository }}
+          gitRepoUrl: ${{ parameters.gitRepoUrl }}
+          issuer: ${{ parameters.issuer }}
+    - id: publish
+      name: Publish repository or pull request
+      action: publish:github
+      input:
+        repoUrl: ${{ parameters.repoUrl }}
+        description: ${{ parameters.description }}
+        defaultBranch: main
+        repoVisibility: public
+        gitAuthorName: Library Platform Bot
+        gitAuthorEmail: platform-bot@micro-demo.local
+    - id: register
+      name: Register catalog entry
+      action: catalog:register
+      input:
+        repoContentsUrl: ${{ steps.publish.output.repoContentsUrl }}
+        catalogInfoPath: /catalog-info.yaml
+    - id: report-argocd
+      name: Note ArgoCD application manifest
+      action: debug:log
+      input:
+        message: >-
+          ArgoCD Application '${{ parameters.serviceName }}' manifest is at
+          gitops/application.yaml in ${{ steps.publish.output.remoteUrl }}.
+          Apply it or register it with ArgoCD to sync k8s/overlays/${{ parameters.namespace }}
+          into namespace ${{ parameters.namespace }}.
+  output:
+    links:
+      - title: Repository
+        url: ${{ steps.publish.output.remoteUrl }}
+      - title: Open catalog entity
+        icon: catalog
+        entityRef: ${{ steps.register.output.entityRef }}
+      - title: ArgoCD application
+        url: http://localhost:8080/applications/${{ parameters.serviceName }}
+    text:
+      - title: Next steps
+        content: |
+          The Reviews service repository is ready. The generated GitHub Actions
+          workflow builds, tests (JaCoCo >= 80%), scans with Trivy, generates a
+          Syft SBOM, signs with cosign and pushes to GHCR. Apply
+          gitops/application.yaml in ArgoCD to sync the service, then confirm
+          mTLS is STRICT and the catalog entry and TechDocs appear in Backstage.

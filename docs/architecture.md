@@ -49,7 +49,7 @@ Redpanda (Kafka API) + schema registry (Avro) for asynchronous events
 
 ## Platform and delivery
 
-- Single-node kind cluster (Podman in WSL Ubuntu) with `dev`, `staging`, and `prod` namespaces.
+- Single-node kind cluster on local Podman (Windows host, `podman-machine-default` WSL2 machine) with `dev`, `staging`, and `prod` namespaces.
 - Kustomize overlays per environment; ArgoCD app-of-apps; Argo Rollouts + Istio VirtualService for Catalog v2 canary (10% → 50% → 100%).
 - GitHub Actions CI: Maven build, unit/Testcontainers/coverage ≥ 80%, Pact contract tests, OpenAPI diff, Avro compatibility, Playwright E2E, k6 smoke, scan, SBOM, sign, push to GHCR.
 - Backstage provides the internal developer portal (Catalog, Scaffolder, TechDocs) with a golden-path template for new Spring Boot services.
@@ -59,3 +59,7 @@ Redpanda (Kafka API) + schema registry (Avro) for asynchronous events
 
 - Profiles toggle `core`, `observability`, `gitops`, and IDP layers to fit the machine budget.
 - Documented config swaps target free cloud tiers: GKE zonal free-tier cluster, GCS for MinIO, Cloud SQL for PostgreSQL, Grafana Cloud free tier for telemetry.
+
+## Local runtime
+
+The local demo runs on the Windows host with **local Podman**: `kind` uses the experimental Podman provider against the running `podman-machine-default` WSL2 machine. The Makefile and `scripts/` invoke `bash`, `podman`, `kind`, `kubectl` and `istioctl` directly from Git Bash instead of a separate WSL Ubuntu distro. See the Quickstart in [README.md](../README.md).

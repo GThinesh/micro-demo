@@ -116,6 +116,21 @@ data:
               - PATCH
               - DELETE
             strip_path: false
+      - name: bff
+        url: http://bff.dev.svc.cluster.local:8080
+        routes:
+          - name: bff-api
+            paths:
+              - /api/bff
+            methods:
+              - GET
+              - HEAD
+              - POST
+              - PUT
+              - PATCH
+              - DELETE
+              - OPTIONS
+            strip_path: false
       - name: fines
         url: http://fines.dev.svc.cluster.local:8080
         routes:
@@ -281,6 +296,13 @@ data:
           limit_by: ip
           second: 10
           minute: 600
+      - name: rate-limiting
+        route: bff-api
+        config:
+          policy: local
+          limit_by: ip
+          second: 20
+          minute: 1200
       - name: jwt
         route: circulation-api-read
         config:

@@ -1,0 +1,31 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: micro-demo-dev
+  namespace: argocd
+  labels:
+    app.kubernetes.io/part-of: micro-demo
+    micro-demo.io/environment: dev
+spec:
+  project: micro-demo
+  source:
+    repoURL: https://github.com/GThinesh/micro-demo.git
+    targetRevision: main
+    path: platform/gitops/overlays/dev
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: dev
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=false
+      - ApplyOutOfSyncOnly=true
+    retry:
+      limit: 5
+      backoff:
+        duration: 5s
+        factor: 2
+        maxDuration: 3m
+  revisionHistoryLimit: 10

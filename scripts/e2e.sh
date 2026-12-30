@@ -6,10 +6,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 
 if [ -z "${PARTNER_API_KEY:-}" ]; then
-  WSL_DISTRO="${WSL_DISTRO:-Ubuntu}"
-  encoded="$(MSYS_NO_PATHCONV=1 wsl.exe -d "$WSL_DISTRO" -- bash -lc \
-    'export PATH="$HOME/.local/bin:$PATH"; kubectl -n dev get secret partner-api -o jsonpath="{.data.API_KEY}"' \
-    2>/dev/null | tr -d '\r' || true)"
+  encoded="$(kubectl -n dev get secret partner-api -o jsonpath="{.data.API_KEY}" 2>/dev/null | tr -d '\r' || true)"
   if [ -n "$encoded" ]; then
     PARTNER_API_KEY="$(printf '%s' "$encoded" | base64 -d)"
   fi

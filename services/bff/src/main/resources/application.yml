@@ -1,0 +1,34 @@
+server:
+  port: 8080
+  servlet:
+    context-path: /api/bff
+
+spring:
+  application:
+    name: bff
+  servlet:
+    multipart:
+      # Proxy multipart uploads (covers/e-books) as a raw stream to Catalog.
+      enabled: false
+
+bff:
+  issuer: ${BFF_ISSUER:http://localhost:8000/auth/realms/library}
+  jwk-set-uri: ${BFF_JWK_SET_URI:http://keycloak.dev.svc.cluster.local:8080/auth/realms/library/protocol/openid-connect/certs}
+  timeout-ms: ${BFF_TIMEOUT_MS:5000}
+  downstream:
+    catalog-base-url: ${BFF_CATALOG_URL:http://catalog.dev.svc.cluster.local:8080/api/catalog}
+    search-base-url: ${BFF_SEARCH_URL:http://search.dev.svc.cluster.local:8080/api/search}
+    members-base-url: ${BFF_MEMBERS_URL:http://members.dev.svc.cluster.local:8080/api/members}
+    circulation-base-url: ${BFF_CIRCULATION_URL:http://circulation.dev.svc.cluster.local:8080/api/circulation}
+    fines-base-url: ${BFF_FINES_URL:http://fines.dev.svc.cluster.local:8080/api/fines}
+    notifications-base-url: ${BFF_NOTIFICATIONS_URL:http://notifications.dev.svc.cluster.local:8080/api/notifications}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics
+  endpoint:
+    health:
+      probes:
+        enabled: true

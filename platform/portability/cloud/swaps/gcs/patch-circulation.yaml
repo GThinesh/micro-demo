@@ -1,0 +1,67 @@
+# Point Circulation's S3 client (daily audit anchors) at GCS's S3-compatible
+# XML API using HMAC keys.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: circulation
+  namespace: dev
+spec:
+  template:
+    spec:
+      containers:
+        - name: circulation
+          env:
+            - name: DB_URL
+              value: jdbc:postgresql://postgres:5432/circulation
+            - name: DB_USERNAME
+              valueFrom:
+                secretKeyRef:
+                  name: circulation-db
+                  key: DB_USERNAME
+            - name: DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: circulation-db
+                  key: DB_PASSWORD
+            - name: CIRCULATION_JWK_SET_URI
+              value: http://keycloak.dev.svc.cluster.local:8080/auth/realms/library/protocol/openid-connect/certs
+            - name: CIRCULATION_ISSUER
+              value: http://localhost:8000/auth/realms/library
+            - name: MEMBERS_BASE_URL
+              value: http://members.dev.svc.cluster.local:8080/api/members
+            - name: FINES_BASE_URL
+              value: http://fines.dev.svc.cluster.local:8080/api/fines
+            - name: CATALOG_GRPC_TARGET
+              value: catalog.dev.svc.cluster.local:9090
+            - name: CATALOG_REST_URL
+              value: http://catalog.dev.svc.cluster.local:8080/api/catalog
+            - name: KAFKA_BOOTSTRAP_SERVERS
+              value: redpanda.redpanda.svc.cluster.local:9092
+            - name: SCHEMA_REGISTRY_URL
+              value: http://redpanda.redpanda.svc.cluster.local:8081
+            - name: CIRCULATION_LOAN_DAYS
+              value: "14"
+            - name: CIRCULATION_MAX_ACTIVE_LOANS
+              value: "5"
+            - name: CIRCULATION_HOLD_PICKUP_DAYS
+              value: "3"
+            - name: SPRING_DATA_REDIS_HOST
+              value: redis
+            - name: SPRING_DATA_REDIS_PORT
+              value: "6379"
+            - name: S3_ENDPOINT
+              value: https://storage.googleapis.com
+            - name: S3_REGION
+              value: auto
+            - name: S3_ACCESS_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: gcs-hmac-credentials
+                  key: ACCESS_ID
+            - name: S3_SECRET_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: gcs-hmac-credentials
+                  key: SECRET
+            - name: AUDIT_ANCHOR_BUCKET
+              value: audit-anchors

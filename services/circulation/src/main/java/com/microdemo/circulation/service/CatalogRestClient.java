@@ -52,7 +52,9 @@ public class CatalogRestClient {
             JsonNode book = json.readTree(response.body());
             return Optional.of(new BookInfo(
                     book.hasNonNull("title") ? book.get("title").asText() : null,
-                    book.hasNonNull("author") ? book.get("author").asText() : null));
+                    book.hasNonNull("author") ? book.get("author").asText() : null,
+                    book.hasNonNull("totalCopies") ? book.get("totalCopies").asInt() : null,
+                    book.hasNonNull("availableCopies") ? book.get("availableCopies").asInt() : null));
         } catch (InterruptedException error) {
             Thread.currentThread().interrupt();
             return Optional.empty();
@@ -62,6 +64,6 @@ public class CatalogRestClient {
         }
     }
 
-    public record BookInfo(String title, String author) {
+    public record BookInfo(String title, String author, Integer totalCopies, Integer availableCopies) {
     }
 }

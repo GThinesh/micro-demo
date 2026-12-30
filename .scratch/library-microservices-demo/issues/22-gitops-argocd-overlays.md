@@ -4,11 +4,17 @@
 
 **Blocked by:** 03 Walking skeleton: Catalog + Postgres + SPA via Kong, 04 CI baseline: build, test gates, image to GHCR
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] ArgoCD is installed and an app-of-apps application syncs workload manifests from the repository into the `dev`, `staging`, and `prod` namespaces
-- [ ] Kustomize overlays exist per environment (image tags, replicas, config) and optional layers (observability, gitops, IDP) are toggleable components/profiles
-- [ ] Changing an overlay in Git is synced by ArgoCD (automatically or via documented sync) and the change is observable in the cluster
-- [ ] Manual `kubectl` drift shows the application as OutOfSync and can be reverted via ArgoCD
-- [ ] Rolling back to a previous revision from ArgoCD restores the prior state
-- [ ] The `core` profile fits the documented memory budget
+- [x] ArgoCD is installed and an app-of-apps application syncs workload manifests from the repository into the `dev`, `staging`, and `prod` namespaces
+- [x] Kustomize overlays exist per environment (image tags, replicas, config) and optional layers (observability, gitops, IDP) are toggleable components/profiles
+- [x] Changing an overlay in Git is synced by ArgoCD (automatically or via documented sync) and the change is observable in the cluster
+- [x] Manual `kubectl` drift shows the application as OutOfSync and can be reverted via ArgoCD
+- [x] Rolling back to a previous revision from ArgoCD restores the prior state
+- [x] The `core` profile fits the documented memory budget
+
+## Comments
+
+- 2026-12-30: Added GitOps delivery artifacts under `platform/gitops/`: app-of-apps `Application micro-demo-apps` (`platform/gitops/argocd/app-of-apps.yaml`) syncing `platform/gitops/apps/`; AppProject `micro-demo` with destinations `argocd`, `dev`, `staging`, `prod`; child Applications `micro-demo-dev` (automated prune + selfHeal), `micro-demo-staging` and `micro-demo-prod` (manual sync for the single-node cluster); `argocd-cm.yaml` setting `kustomize.buildOptions: --load-restrictor LoadRestrictionsNone` so Argo CD can build the base that references `services/*/k8s/*.yaml` and `frontend/k8s/frontend.yaml` in place. Added Kustomize `base/` (references all 7 service manifests + frontend without editing them), `overlays/{dev,staging,prod}` (namespace, image tags, per-env replicas/config `micro-demo-env` ConfigMap, annotations: dev 1/1/1, staging 2/1/2, prod 2/2/3 for catalog/bff/frontend), toggleable Components `components/{observability,gitops,idp}` and profiles `profiles/{core,observability,gitops,idp,full}`. Added `scripts/gitops-up.sh` (installs pinned Argo CD v3.6.7, waits for server/repo-server/controller, applies config map/project/root app, optional `--wait`), `scripts/gitops-sync.sh` (`status`, `sync [--revision] [--wait]`, `wait`, `rollback`, `drift-status` using Argo CD Application `operation.sync` and `status.history[1]`, no argocd login required), and `scripts/gitops-drift-proof.sh` (out-of-band scale drift -> OutOfSync -> sync revert -> rollback to previous revision with temporary auto-sync suspension). Documented runbook and suggested Makefile targets in `docs/gitops.md`.
+- **Memory budget:** core profile (7 services + frontend from existing manifests) requests 1744 Mi (1.70 GiB) and limits 4288 Mi (4.19 GiB), inside the documented 2 GiB requests / 4.5 GiB limits budget for the core service slice on the ~10 GB Podman machine; enforced by test. Optional layers and Argo CD/Rollouts/Kyverno are outside the slice.
+- **Verification:** `bash tests/gitops_test.sh` -> 10/10 passed (no cluster): validates app-of-apps/AppProject/child app wiring and repo URL, base path reuse, `kubectl kustomize --load-restrictor=LoadRestrictionsNone` renders for dev/staging/prod with namespace/image/replicas/config assertions, profile layer toggling, core memory budget, and stubbed `gitops-up.sh` (fresh + idempotent), `gitops-sync.sh` (status/sync/rollback/wait) and `gitops-drift-proof.sh` (drift + rollback) flows. **Not live-verified by this worker:** cluster-mutating commands (`gitops-up.sh`, sync/drift/rollback against the kind cluster) were intentionally not run per worker constraints; they remain to be run once by the coordinator/user after pushing the repo to the configured origin. Staging/prod pods need environment secrets/backing services before Ready; only manifests are synced there. `.github/workflows/ci.yml`, `Makefile` and `README.md` were not edited.

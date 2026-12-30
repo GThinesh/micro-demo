@@ -1,0 +1,5 @@
+site_name: Backstage Developer Portal
+nav:
+  - Overview: index.md
+plugins:
+  - techdocs-core

@@ -1,0 +1,78 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: bff
+  namespace: dev
+  labels:
+    app: bff
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: bff
+  template:
+    metadata:
+      labels:
+        app: bff
+    spec:
+      containers:
+        - name: bff
+          image: localhost:5001/micro-demo/bff:dev
+          imagePullPolicy: Always
+          ports:
+            - name: http
+              containerPort: 8080
+          env:
+            - name: BFF_JWK_SET_URI
+              value: http://keycloak.dev.svc.cluster.local:8080/auth/realms/library/protocol/openid-connect/certs
+            - name: BFF_ISSUER
+              value: http://localhost:8000/auth/realms/library
+            - name: BFF_CATALOG_URL
+              value: http://catalog.dev.svc.cluster.local:8080/api/catalog
+            - name: BFF_SEARCH_URL
+              value: http://search.dev.svc.cluster.local:8080/api/search
+            - name: BFF_MEMBERS_URL
+              value: http://members.dev.svc.cluster.local:8080/api/members
+            - name: BFF_CIRCULATION_URL
+              value: http://circulation.dev.svc.cluster.local:8080/api/circulation
+            - name: BFF_FINES_URL
+              value: http://fines.dev.svc.cluster.local:8080/api/fines
+            - name: BFF_NOTIFICATIONS_URL
+              value: http://notifications.dev.svc.cluster.local:8080/api/notifications
+          readinessProbe:
+            httpGet:
+              path: /api/bff/actuator/health/readiness
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 5
+            failureThreshold: 24
+          livenessProbe:
+            httpGet:
+              path: /api/bff/actuator/health/liveness
+              port: http
+            initialDelaySeconds: 60
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 12
+          resources:
+            requests:
+              cpu: 100m
+              memory: 192Mi
+            limits:
+              cpu: 500m
+              memory: 384Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: bff
+  namespace: dev
+  labels:
+    app: bff
+spec:
+  selector:
+    app: bff
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http

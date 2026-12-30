@@ -1,0 +1,30 @@
+apiVersion: backstage.io/v1alpha1
+kind: Component
+metadata:
+  name: frontend
+  title: Frontend SPA
+  description: 'React + Vite single-page app for members and librarians, served behind Kong.'
+  tags: [react, vite, typescript, spa]
+  annotations:
+    backstage.io/techdocs-ref: "dir:."
+    argocd/app-name: "frontend"
+    argocd/namespace: "dev"
+    grafana/dashboard-selector: 'service="frontend"'
+    grafana/alert-label-selector: 'service="frontend"'
+    micro-demo.io/system: "library-platform"
+  links:
+    - title: "Grafana dashboard"
+      url: http://localhost:3000/d/micro-demo-services?var-service=frontend
+    - title: "ArgoCD application"
+      url: http://localhost:8080/applications/frontend
+    - title: "SPA"
+      url: http://localhost:8000/
+spec:
+  type: website
+  owner: library-team
+  lifecycle: production
+  system: library-platform
+  dependsOn:
+    - component:bff
+    - component:kong
+    - component:keycloak

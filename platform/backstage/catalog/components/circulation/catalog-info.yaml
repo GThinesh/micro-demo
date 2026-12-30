@@ -1,0 +1,38 @@
+apiVersion: backstage.io/v1alpha1
+kind: Component
+metadata:
+  name: circulation
+  title: Circulation Service
+  description: 'Loans, returns, holds/waitlist, borrow saga with compensations and hash-chained audit log.'
+  tags: [java, spring-boot, postgresql, redis, grpc, minio]
+  annotations:
+    backstage.io/techdocs-ref: "dir:."
+    argocd/app-name: "circulation"
+    argocd/namespace: "dev"
+    grafana/dashboard-selector: 'service="circulation"'
+    grafana/alert-label-selector: 'service="circulation"'
+    micro-demo.io/system: "library-platform"
+  links:
+    - title: "Grafana dashboard"
+      url: http://localhost:3000/d/micro-demo-services?var-service=circulation
+    - title: "ArgoCD application"
+      url: http://localhost:8080/applications/circulation
+    - title: "OpenAPI 3.1"
+      url: http://localhost:8000/api/circulation/v3/api-docs
+    - title: "Readiness"
+      url: http://localhost:8000/api/circulation/actuator/health/readiness
+    - title: "Loans API"
+      url: http://localhost:8000/api/circulation/loans
+spec:
+  type: service
+  owner: library-team
+  lifecycle: production
+  system: library-platform
+  dependsOn:
+    - resource:postgres
+    - resource:redis
+    - resource:minio
+    - component:redpanda
+    - component:catalog
+    - component:members
+    - component:fines

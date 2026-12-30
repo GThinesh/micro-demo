@@ -1,0 +1,62 @@
+{
+  "consumer": {
+    "name": "bff"
+  },
+  "provider": {
+    "name": "catalog-service"
+  },
+  "interactions": [
+    {
+      "description": "list books",
+      "request": {
+        "method": "GET",
+        "path": "/api/catalog/books"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": [
+          {
+            "id": "book-1",
+            "title": "Clean Code",
+            "author": "Robert Martin",
+            "isbn": "9780132350884",
+            "subject": "Software",
+            "totalCopies": 3,
+            "availableCopies": 2,
+            "coverUrl": "/api/catalog/books/book-1/cover",
+            "ebookUrl": null
+          }
+        ]
+      }
+    },
+    {
+      "description": "get book detail",
+      "request": {
+        "method": "GET",
+        "path": "/api/catalog/books/book-1"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "id": "book-1",
+          "title": "Clean Code",
+          "author": "Robert Martin",
+          "isbn": "9780132350884",
+          "subject": "Software",
+          "description": "x",
+          "totalCopies": 3,
+          "availableCopies": 2,
+          "copies": [],
+          "createdAt": "2026-01-01T00:00:00Z",
+          "updatedAt": "2026-01-01T00:00:00Z"
+        }
+      }
+    }
+  ]
+}

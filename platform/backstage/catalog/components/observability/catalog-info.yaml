@@ -1,0 +1,28 @@
+apiVersion: backstage.io/v1alpha1
+kind: Component
+metadata:
+  name: observability
+  title: Observability Stack
+  description: 'Memory-capped OTel Collector, Prometheus, Grafana, Loki and Tempo toggleable layer.'
+  tags: [opentelemetry, prometheus, grafana, loki, tempo]
+  annotations:
+    backstage.io/techdocs-ref: "dir:."
+    argocd/app-name: "observability"
+    argocd/namespace: "dev"
+    grafana/dashboard-selector: 'service="observability"'
+    grafana/alert-label-selector: 'service="observability"'
+    micro-demo.io/system: "library-platform"
+  links:
+    - title: "Grafana dashboard"
+      url: http://localhost:3000/dashboards
+    - title: "ArgoCD application"
+      url: http://localhost:8080/applications/observability
+    - title: "Grafana"
+      url: http://localhost:3000
+    - title: "Prometheus (port-forward)"
+      url: http://localhost:9090
+spec:
+  type: service
+  owner: platform-team
+  lifecycle: production
+  system: library-platform

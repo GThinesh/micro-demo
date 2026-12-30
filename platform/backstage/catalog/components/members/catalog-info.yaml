@@ -1,0 +1,34 @@
+apiVersion: backstage.io/v1alpha1
+kind: Component
+metadata:
+  name: members
+  title: Members Service
+  description: 'Member accounts with Vault Transit envelope encryption for PII.'
+  tags: [java, spring-boot, postgresql, vault]
+  annotations:
+    backstage.io/techdocs-ref: "dir:."
+    argocd/app-name: "members"
+    argocd/namespace: "dev"
+    grafana/dashboard-selector: 'service="members"'
+    grafana/alert-label-selector: 'service="members"'
+    micro-demo.io/system: "library-platform"
+  links:
+    - title: "Grafana dashboard"
+      url: http://localhost:3000/d/micro-demo-services?var-service=members
+    - title: "ArgoCD application"
+      url: http://localhost:8080/applications/members
+    - title: "OpenAPI 3.1"
+      url: http://localhost:8000/api/members/v3/api-docs
+    - title: "Readiness"
+      url: http://localhost:8000/api/members/actuator/health/readiness
+    - title: "Members API"
+      url: http://localhost:8000/api/members
+spec:
+  type: service
+  owner: library-team
+  lifecycle: production
+  system: library-platform
+  dependsOn:
+    - resource:postgres
+    - resource:vault
+    - component:redpanda

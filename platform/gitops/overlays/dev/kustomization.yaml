@@ -1,0 +1,50 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: dev
+resources:
+  - ../../base
+images:
+  - name: localhost:5001/micro-demo/catalog
+    newTag: dev
+  - name: localhost:5001/micro-demo/search
+    newTag: dev
+  - name: localhost:5001/micro-demo/members
+    newTag: dev
+  - name: localhost:5001/micro-demo/circulation
+    newTag: dev
+  - name: localhost:5001/micro-demo/fines
+    newTag: dev
+  - name: localhost:5001/micro-demo/notifications
+    newTag: dev
+  - name: localhost:5001/micro-demo/bff
+    newTag: dev
+  - name: localhost:5001/micro-demo/frontend
+    newTag: dev
+replicas:
+  - name: catalog
+    count: 1
+  - name: search
+    count: 1
+  - name: members
+    count: 1
+  - name: circulation
+    count: 1
+  - name: fines
+    count: 1
+  - name: notifications
+    count: 1
+  - name: bff
+    count: 1
+  - name: frontend
+    count: 1
+configMapGenerator:
+  - name: micro-demo-env
+    literals:
+      - ENVIRONMENT=dev
+      - LOG_LEVEL=INFO
+      - FEATURE_CANARY=false
+    options:
+      labels:
+        app.kubernetes.io/part-of: micro-demo
+commonAnnotations:
+  micro-demo.io/environment: dev

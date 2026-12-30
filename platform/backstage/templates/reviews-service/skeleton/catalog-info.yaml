@@ -1,0 +1,25 @@
+apiVersion: backstage.io/v1alpha1
+kind: Component
+metadata:
+  name: ${{ values.serviceName }}
+  title: ${{ values.serviceName }} Service
+  description: ${{ values.description }}
+  tags: [java, spring-boot, golden-path]
+  annotations:
+    backstage.io/techdocs-ref: dir:.
+    argocd/app-name: ${{ values.serviceName }}
+    argocd/namespace: ${{ values.namespace }}
+    grafana/dashboard-selector: 'service="${{ values.serviceName }}"'
+    grafana/alert-label-selector: 'service="${{ values.serviceName }}"'
+  links:
+    - title: Grafana dashboard
+      url: http://localhost:3000/d/micro-demo-services?var-service=${{ values.serviceName }}
+    - title: ArgoCD application
+      url: http://localhost:8080/applications/${{ values.serviceName }}
+    - title: OpenAPI 3.1
+      url: http://localhost:8000/api/${{ values.serviceName }}/v3/api-docs
+spec:
+  type: service
+  owner: ${{ values.owner }}
+  lifecycle: experimental
+  system: ${{ values.system }}

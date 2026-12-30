@@ -1,0 +1,144 @@
+# Prometheus alert rules (loaded from /etc/prometheus/rules/alerts.yml).
+# Required ticket 27 rules: BorrowSagaFailureRateHigh, CircuitBreakerOpen,
+# BorrowSagaErrorBudgetBurn. Supporting rules cover service down, error rate,
+# latency, DLQ and consumer lag.
+#
+# Metric contracts:
+# - Spring Boot Micrometer: http_server_requests_seconds_count/bucket with
+#   tags application/service, uri, method, status (enabled by the
+#   instrumentation patch: management.metrics.tags.application=<service>).
+# - Resilience4j Micrometer: resilience4j_circuitbreaker_state{name,state}
+#   (1 for the active state), with a custom-gauge fallback.
+# - kafka-exporter: kafka_topic_partition_current_offset{topic},
+#   kafka_consumergroup_lag{consumergroup,topic}.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: prometheus-alert-rules
+  namespace: observability
+  labels:
+    app: prometheus
+    app.kubernetes.io/component: alerts
+data:
+  alerts.yml: |
+    groups:
+      - name: library-slo-alerts
+        interval: 15s
+        rules:
+          - alert: BorrowSagaFailureRateHigh
+            expr: |
+              (
+                sum(rate(http_server_requests_seconds_count{uri=~"(.*/)?loans", method="POST", status=~"5.."}[1m]))
+                /
+                clamp_min(sum(rate(http_server_requests_seconds_count{uri=~"(.*/)?loans", method="POST"}[1m])), 1e-9)
+              ) > 0.10
+            for: 30s
+            labels:
+              severity: critical
+              service: circulation
+              slo: borrow_saga_availability
+            annotations:
+              summary: "Borrow-saga failure rate is above 10%"
+              description: "More than 10% of POST borrow requests failed with 5xx over the last minute (current ratio {{ $value | humanizePercentage }})."
+              runbook: "docs/observability-alerts-tour.md#borrow-saga-failure-rate"
+
+          - alert: BorrowSagaErrorBudgetBurn
+            expr: |
+              (
+                (
+                  sum(rate(http_server_requests_seconds_count{uri=~"(.*/)?loans", method="POST", status=~"5.."}[2m]))
+                  /
+                  clamp_min(sum(rate(http_server_requests_seconds_count{uri=~"(.*/)?loans", method="POST"}[2m])), 1e-9)
+                ) / 0.01
+              ) > 14.4
+            for: 30s
+            labels:
+              severity: critical
+              service: circulation
+              slo: borrow_saga_availability
+            annotations:
+              summary: "Borrow-saga SLO error budget is burning fast"
+              description: "Borrow-saga 99% availability SLO (30d window, 1% error budget) is burning at {{ $value | printf \"%.1f\" }}x over a 2m window (threshold 14.4x; consumes 2% of the 30d budget per hour at this rate)."
+              runbook: "docs/observability-alerts-tour.md#slo-error-budget-burn"
+
+      - name: library-service-alerts
+        interval: 15s
+        rules:
+          - alert: CircuitBreakerOpen
+            expr: |
+              (
+                max by (name) (resilience4j_circuitbreaker_state{state="open"})
+                or
+                max by (name) (resilience4j_circuitbreaker_states{state="open"})
+                or
+                max(circulation_fines_circuit_open)
+                or
+                max(circulation_circuit_breaker_open)
+              ) >= 1
+            for: 15s
+            labels:
+              severity: critical
+              service: circulation
+            annotations:
+              summary: "Circuit breaker {{ $labels.name }} is OPEN"
+              description: "A Resilience4j circuit breaker in Circulation has been OPEN for 15s; Calls to Fines are failing fast with the fallback response."
+              runbook: "docs/observability-alerts-tour.md#circuit-open"
+
+          - alert: ServiceDown
+            expr: |
+              up{job=~"services|otel-collector|kafka-exporter"} == 0
+            for: 1m
+            labels:
+              severity: critical
+            annotations:
+              summary: "Service scrape target {{ $labels.job }} is down"
+              description: "Prometheus cannot scrape {{ $labels.job }} ({{ $labels.instance }}) for 1m."
+              runbook: "docs/observability-alerts-tour.md#service-down"
+
+          - alert: HighHttpErrorRate
+            expr: |
+              sum by (application) (rate(http_server_requests_seconds_count{status=~"5.."}[5m]))
+              /
+              clamp_min(sum by (application) (rate(http_server_requests_seconds_count[5m])), 1e-9) > 0.05
+            for: 5m
+            labels:
+              severity: warning
+            annotations:
+              summary: "High HTTP 5xx rate for {{ $labels.application }}"
+              description: "{{ $labels.application }} has more than 5% 5xx responses over 5m ({{ $value | humanizePercentage }})."
+              runbook: "docs/observability-alerts-tour.md#high-error-rate-and-latency"
+
+          - alert: HighRequestLatencyP95
+            expr: |
+              histogram_quantile(0.95,
+                sum by (le, application) (rate(http_server_requests_seconds_bucket[5m]))
+              ) > 1.0
+            for: 5m
+            labels:
+              severity: warning
+            annotations:
+              summary: "High p95 latency for {{ $labels.application }}"
+              description: "{{ $labels.application }} p95 latency is above 1s for 5m ({{ $value | printf \"%.2f\" }}s)."
+              runbook: "docs/observability-alerts-tour.md#high-error-rate-and-latency"
+
+          - alert: DlqMessagesDetected
+            expr: |
+              sum by (topic) (increase(kafka_topic_partition_current_offset{topic=~".*[.]dlq"}[2m])) > 0
+            for: 1m
+            labels:
+              severity: warning
+            annotations:
+              summary: "Messages landed in DLQ topic {{ $labels.topic }}"
+              description: "New messages arrived in {{ $labels.topic }} in the last 2m; inspect with make inspect-dlq."
+              runbook: "docs/observability-alerts-tour.md#dlq"
+
+          - alert: ConsumerLagHigh
+            expr: |
+              sum by (consumergroup, topic) (kafka_consumergroup_lag) > 100
+            for: 5m
+            labels:
+              severity: warning
+            annotations:
+              summary: "Kafka consumer lag high for {{ $labels.consumergroup }} on {{ $labels.topic }}"
+              description: "Consumer group {{ $labels.consumergroup }} lags {{ $value }} messages behind {{ $labels.topic }} for 5m."
+              runbook: "docs/observability-alerts-tour.md#dlq"

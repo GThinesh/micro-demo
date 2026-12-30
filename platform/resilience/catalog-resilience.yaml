@@ -1,0 +1,26 @@
+# Mesh-level resilience policy for Catalog (used by pod-kill rerouting and the
+# Circulation -> Catalog gRPC reservation path). Outlier detection ejects a
+# pod that starts failing, so traffic settles on healthy replicas.
+apiVersion: networking.istio.io/v1
+kind: DestinationRule
+metadata:
+  name: catalog-resilience
+  namespace: dev
+  labels:
+    app.kubernetes.io/part-of: micro-demo
+spec:
+  host: catalog.dev.svc.cluster.local
+  trafficPolicy:
+    connectionPool:
+      tcp:
+        maxConnections: 200
+        connectTimeout: 1s
+      http:
+        http1MaxPendingRequests: 100
+        http2MaxRequests: 200
+        maxRequestsPerConnection: 20
+    outlierDetection:
+      consecutive5xxErrors: 3
+      interval: 10s
+      baseEjectionTime: 30s
+      maxEjectionPercent: 100

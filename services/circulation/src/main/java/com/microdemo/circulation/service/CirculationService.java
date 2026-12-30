@@ -42,25 +42,35 @@ public class CirculationService {
     private final CatalogInventoryClient catalogInventory;
     private final CatalogRestClient catalogRest;
     private final LoanService loanService;
+    private final HoldService holdService;
+    private final IdempotencyService idempotency;
     private final SagaStateStore sagaStore;
     private final BorrowPolicy borrowPolicy;
     private final Clock clock;
 
     public CirculationService(MembersClient members, FinesClient fines,
                               CatalogInventoryClient catalogInventory, CatalogRestClient catalogRest,
-                              LoanService loanService, SagaStateStore sagaStore,
+                              LoanService loanService, HoldService holdService,
+                              IdempotencyService idempotency, SagaStateStore sagaStore,
                               BorrowPolicy borrowPolicy, Clock clock) {
         this.members = members;
         this.fines = fines;
         this.catalogInventory = catalogInventory;
         this.catalogRest = catalogRest;
         this.loanService = loanService;
+        this.holdService = holdService;
+        this.idempotency = idempotency;
         this.sagaStore = sagaStore;
         this.borrowPolicy = borrowPolicy;
         this.clock = clock;
     }
 
-    public LoanResponse borrow(UUID bookId, Jwt jwt, String authorizationHeader) {
+    public LoanResponse borrow(UUID bookId, Jwt jwt, String authorizationHeader, String idempotencyKey) {
+        return idempotency.execute("borrow", JwtRoles.username(jwt), idempotencyKey, 201,
+                LoanResponse.class, () -> borrowInternal(bookId, jwt, authorizationHeader));
+    }
+
+    private LoanResponse borrowInternal(UUID bookId, Jwt jwt, String authorizationHeader) {
         String bearerToken = bearerToken(authorizationHeader);
         UUID sagaId = sagaStore.start(bookId);
 
@@ -159,6 +169,12 @@ public class CirculationService {
             throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE, "Catalog inventory service is unavailable");
         }
         Loan returned = loanService.markReturned(loanId, clock.instant());
+        try {
+            holdService.promoteNextHold(loan.getBookId(), clock.instant());
+        } catch (RuntimeException error) {
+            log.warn("Return of loan {} succeeded, but promoting the next hold failed: {}",
+                    loanId, error.getMessage());
+        }
         return LoanResponse.from(returned, sagaStore.findState(returned.getSagaId()).orElse(null));
     }
 
